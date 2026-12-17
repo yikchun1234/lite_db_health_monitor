@@ -11,6 +11,10 @@ encryption.key
 config.json
 config.json.backup_migrated
 
+# Local verification artifacts
+.tmp/
+.agent-browser/
+
 # Python compiled files and cache
 __pycache__/
 *.py[cod]
