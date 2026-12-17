@@ -9,6 +9,8 @@ jobs:
     runs-on: windows-latest
     env:
       PYTHONUTF8: '1'
+      ADMIN_USERNAME: ci_admin
+      ADMIN_PASSWORD: ci_password
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
