@@ -175,6 +175,9 @@ class DatabasePurgeCache(db.Model):
     action_plan = db.Column(db.String(200))
     last_scanned = db.Column(db.DateTime, default=lambda: datetime.datetime.now(datetime.UTC))
 
+with app.app_context():
+    db.create_all()
+
 # ==========================================
 # 🔐 ADMIN CREDENTIALS & ENCRYPTION
 # ==========================================
