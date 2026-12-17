@@ -14,6 +14,7 @@ config.json.backup_migrated
 # Local verification artifacts
 .tmp/
 .agent-browser/
+audit.log
 
 # Python compiled files and cache
 __pycache__/

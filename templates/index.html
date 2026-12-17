@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
+    <meta name="csrf-token" content="{{ csrf_token }}">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Database Admin Portal</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>📊</text></svg>">
@@ -339,6 +340,21 @@
 </head>
 <body>
 <script>
+// Attach CSRF token to every same-origin mutating request without touching existing call sites.
+(function(){
+  const meta = document.querySelector('meta[name="csrf-token"]');
+  const token = meta ? meta.content : '';
+  const originalFetch = window.fetch;
+  window.fetch = function(input, init) {
+    init = init || {};
+    const method = String(init.method || (input && input.method) || 'GET').toUpperCase();
+    if (token && method !== 'GET' && method !== 'HEAD') {
+      init.headers = new Headers(init.headers || {});
+      init.headers.set('X-CSRF-Token', token);
+    }
+    return originalFetch(input, init);
+  };
+})();
 (function(){
   const EYE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
   const EYE_OFF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
@@ -1141,6 +1157,13 @@ function attemptLogin() {
         <h3 id="modalTitle" style="margin-top: 0; color: #0f172a; margin-bottom: 20px;">➕ Add New Server</h3>
 
         <div class="form-group">
+            <label>Database Platform</label>
+            <select id="newType" onchange="updatePlatformHints()" style="width:100%;">
+                <option value="sqlserver">Microsoft SQL Server</option>
+                <option value="mysql">MySQL / MariaDB</option>
+            </select>
+        </div>
+        <div class="form-group">
             <label>Server Alias (Display Name)</label>
             <input type="text" id="newAlias" placeholder="e.g. Production_DB_1" required>
         </div>
@@ -1408,6 +1431,12 @@ function handleServerSelection() {
     }
 }
 
+function updatePlatformHints() {
+    const type = document.getElementById('newType').value;
+    const portInput = document.getElementById('newPort');
+    portInput.placeholder = type === 'mysql' ? 'e.g. 3306' : 'e.g. 1433';
+}
+
 function openAddServerModal(editMode = false) {
     isEditingMode = editMode;
     const modalTitle = document.getElementById('modalTitle');
@@ -1417,6 +1446,8 @@ function openAddServerModal(editMode = false) {
     const disableCheckbox = document.getElementById('newIsDisabled');
 
     aliasInput.value = '';
+    document.getElementById('newType').value = 'sqlserver';
+    updatePlatformHints();
     document.getElementById('newHost').value = '';
     document.getElementById('newPort').value = '';
     document.getElementById('newUser').value = '';
@@ -1437,6 +1468,8 @@ function openAddServerModal(editMode = false) {
         .then(r => r.json())
         .then(data => {
             if(!data.error) {
+                if (data.type) document.getElementById('newType').value = data.type;
+                updatePlatformHints();
                 document.getElementById('newHost').value = data.host || '';
                 document.getElementById('newPort').value = data.port || '';
                 document.getElementById('newUser').value = data.user || '';
@@ -1471,7 +1504,8 @@ function submitServer() {
     btn.innerHTML = '<span class="spinner spinner-dark" style="border-top-color: white; border-color: rgba(255,255,255,0.3);"></span> Saving...';
     btn.disabled = true;
 
-    const serverData = { alias, host, port, type: "sqlserver", user, password, is_disabled };
+    const type = document.getElementById('newType').value;
+    const serverData = { alias, host, port, type, user, password, is_disabled };
     if (isEditingMode) {
         serverData.original_alias = currentEditAlias;
     }
@@ -2106,6 +2140,31 @@ function fetchMetrics() {
                 document.getElementById('connectionErrorContainer').style.display = 'block';
                 document.getElementById('connectionErrorText').textContent = data.error;
                 return;
+            }
+
+            const hideCardByBody = (bodyId) => {
+                const b = document.getElementById(bodyId);
+                if (b) { const card = b.closest('.card'); if (card) card.style.display = 'none'; }
+            };
+            if (data.capabilities) {
+                const capCards = {
+                    ag_sync: 'agTableBody', vlf: 'vlfBody', tempdb: 'tempdbBody',
+                    suspect_pages: 'corruptionBody', error_logs: 'errorLogBody',
+                    brute_force: 'bruteForceBody', io_latency: 'ioLatencyBody',
+                    running_jobs: 'runningJobsBody', failed_jobs: 'failedJobsBody',
+                    ram_usage: 'ramBody', memory_clerks: 'clerksBody',
+                    plan_cache: 'planCacheBody', missing_indexes: 'missingIndexBody',
+                    restore_history: 'restoreBody', drives: 'driveTableBody'
+                };
+                Object.keys(capCards).forEach(k => {
+                    if (data.capabilities[k] === false) hideCardByBody(capCards[k]);
+                });
+                if (data.capabilities.indexes === false) {
+                    const b = document.getElementById('indexBtn'); if (b) b.disabled = true;
+                }
+                if (data.capabilities.security === false) {
+                    const b = document.getElementById('securityBtn'); if (b) b.disabled = true;
+                }
             }
 
             const hideElements = ['alertBox', 'longQueriesContainer', 'failedJobsContainer', 'agContainer', 'indexResults', 'securityResults', 'corruptionContainer', 'errorLogContainer', 'connectionsContainer', 'missingIndexContainer', 'ramContainer', 'clerksContainer', 'planCacheContainer', 'vlfContainer', 'tempdbFilesWrapper', 'runningJobsContainer', 'ioLatencyContainer', 'bruteForceContainer', 'tableStatsContainer', 'dbPurgeContainer'];

@@ -1,4 +1,4 @@
-from flask import Flask, jsonify, request, render_template, session
+from flask import Flask, jsonify, request, render_template, session, abort
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL
@@ -11,7 +11,11 @@ import pyodbc
 import os
 import datetime
 import time
+import secrets
+import re
+from collections import defaultdict
 from dotenv import load_dotenv
+from adapters import ADAPTERS, mysql as mysql_adapter
 
 # Load environment variables from the .env file
 load_dotenv()
@@ -19,6 +23,81 @@ load_dotenv()
 app = Flask(__name__)
 # Pull from .env, but fallback to urandom just in case it's missing
 app.secret_key = os.getenv("FLASK_SECRET_KEY", os.urandom(24))
+
+# ---------------- SECURITY SETTINGS ----------------
+SESSION_IDLE_MINUTES = 5
+app.config['PERMANENT_SESSION_LIFETIME'] = datetime.timedelta(minutes=SESSION_IDLE_MINUTES)
+BIND_HOST = os.getenv('BIND_HOST', '127.0.0.1')   # LAN requires explicit opt-in
+BIND_PORT = int(os.getenv('BIND_PORT', '5000'))
+AUDIT_LOG = os.getenv('AUDIT_LOG', 'audit.log')
+LOGIN_ATTEMPTS = defaultdict(list)
+SCAN_ATTEMPTS = defaultdict(list)
+SAFE_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_ .$\-]*$")
+MUTATION_WORDS = re.compile(r"\b(INSERT|UPDATE|DELETE|DROP|TRUNCATE|ALTER|CREATE|GRANT|REVOKE|EXEC|EXECUTE|MERGE|REPLACE)\b", re.I)
+ALLOWED_PLATFORMS = {'sqlserver', 'mysql'}
+
+def dead_cutoff():
+    return (datetime.datetime.now(datetime.timezone.utc).date() - datetime.timedelta(days=730)).isoformat()
+
+def client_ip():
+    try:
+        forwarded = request.headers.get('X-Forwarded-For', '')
+        if forwarded:
+            return forwarded.split(',')[0].strip()
+        return request.remote_addr or 'unknown'
+    except Exception:
+        return 'system'
+
+def audit(action, alias='', db='', success=True, detail=''):
+    try:
+        record = {
+            'ts': datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            'ip': client_ip(),
+            'action': action,
+            'alias': alias,
+            'db': db,
+            'success': bool(success),
+            'detail': str(detail)[:500]
+        }
+        with open(AUDIT_LOG, 'a', encoding='utf-8') as f:
+            f.write(json.dumps(record, ensure_ascii=False) + '\n')
+    except Exception:
+        pass
+
+def rate_limited(bucket, key, max_hits, window_sec):
+    now = time.time()
+    hits = [t for t in bucket[key] if now - t < window_sec]
+    bucket[key] = hits
+    if len(hits) >= max_hits:
+        return True
+    hits.append(now)
+    return False
+
+def internal_error(action, exc, alias='', db=''):
+    ref = secrets.token_hex(4)
+    audit(action, alias=alias, db=db, success=False, detail=f'{type(exc).__name__}: {exc} ref={ref}')
+    return jsonify({'error': f'Internal error. Reference {ref}. Check audit.log.'}), 500
+
+@app.before_request
+def security_before_request():
+    if request.endpoint == 'static':
+        return None
+    if session.get('logged_in'):
+        session.modified = True
+    if request.method in ('POST', 'PUT', 'PATCH', 'DELETE'):
+        expected = session.get('_csrf_token')
+        supplied = request.headers.get('X-CSRF-Token') or request.form.get('csrf_token')
+        if not expected or not supplied or not secrets.compare_digest(str(expected), str(supplied)):
+            audit('csrf_reject', success=False, detail=request.endpoint or request.path)
+            return jsonify({'error': 'Invalid or missing CSRF token'}), 403
+    return None
+
+@app.after_request
+def security_headers(response):
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    response.headers['X-Frame-Options'] = 'DENY'
+    response.headers['Referrer-Policy'] = 'no-referrer'
+    return response
 
 # ==========================================
 # ⚙️ ARCHITECTURE: SQLITE LOCAL DATABASE
@@ -104,23 +183,82 @@ def decrypt_password(cipher_text):
 # ==========================================
 target_engines = {}
 
+def get_server(alias):
+    return ServerConfig.query.filter_by(alias=alias).first()
+
+def get_platform(alias):
+    server = get_server(alias)
+    return str(server.type or 'sqlserver').lower() if server else None
+
 def get_target_engine(alias):
     if alias in target_engines:
         return target_engines[alias]
-    
-    server = ServerConfig.query.filter_by(alias=alias).first()
+
+    server = get_server(alias)
     if not server or server.is_disabled:
         return None
-        
+
     pwd = decrypt_password(server.password)
-    host_str = f"{server.host},{server.port}" if server.port else server.host
-    
-    conn_str = f"DRIVER={{ODBC Driver 17 for SQL Server}};SERVER={host_str};DATABASE=master;UID={server.user};PWD={pwd};Encrypt=yes;TrustServerCertificate=yes;"
-    conn_url = URL.create("mssql+pyodbc", query={"odbc_connect": conn_str})
-    
-    engine = create_engine(conn_url, poolclass=NullPool)
+    platform = get_platform(alias)
+
+    if platform == 'mysql':
+        engine = create_engine(mysql_adapter.connect_url(server, pwd), poolclass=NullPool, pool_pre_ping=True)
+    elif platform == 'sqlserver':
+        host_str = f"{server.host},{server.port}" if server.port else server.host
+        conn_str = f"DRIVER={{ODBC Driver 17 for SQL Server}};SERVER={host_str};DATABASE=master;UID={server.user};PWD={pwd};Encrypt=yes;TrustServerCertificate=yes;"
+        conn_url = URL.create("mssql+pyodbc", query={"odbc_connect": conn_str})
+        engine = create_engine(conn_url, poolclass=NullPool, pool_pre_ping=True)
+    else:
+        return None
+
     target_engines[alias] = engine
     return engine
+
+# ---------- IDENTIFIER VALIDATION (MSSQL) ----------
+def mssql_quote_db(engine, db_name):
+    if not db_name or not SAFE_NAME.fullmatch(db_name):
+        return None
+    try:
+        with engine.connect() as conn:
+            row = conn.execute(text("SELECT QUOTENAME(name) AS qname FROM sys.databases WHERE name = :n AND HAS_DBACCESS(name) = 1"), {'n': db_name}).mappings().first()
+        return row['qname'] if row else None
+    except Exception:
+        return None
+
+def mssql_quote_table(engine, db_name, table_name):
+    qdb = mssql_quote_db(engine, db_name)
+    if not qdb or not table_name or not SAFE_NAME.fullmatch(table_name):
+        return None, None
+    try:
+        with engine.connect() as conn:
+            row = conn.execute(text(f"SELECT QUOTENAME(t.name) AS qname FROM {qdb}.sys.tables t WHERE t.name = :n AND t.is_ms_shipped = 0"), {'n': table_name}).mappings().first()
+        return qdb, (row['qname'] if row else None)
+    except Exception:
+        return qdb, None
+
+def store_mysql_table_cache(alias, rows):
+    TableStatsCache.query.filter_by(server_alias=alias).delete()
+    now = datetime.datetime.now(datetime.UTC)
+    for r in rows:
+        db.session.add(TableStatsCache(
+            server_alias=alias, db_name=r['database'], schema_name=r['schema'], table_name=r['table'],
+            total_rows=r['rows'], cleanup_status=r['status'], last_update=r['last_update'],
+            last_scan=r['last_scan'], last_seek=r['last_seek'], last_scanned=now
+        ))
+    db.session.commit()
+
+def store_mysql_index_cache(alias, rows):
+    IndexCache.query.filter_by(server_alias=alias).delete()
+    now = datetime.datetime.now(datetime.UTC)
+    for r in rows:
+        db.session.add(IndexCache(
+            server_alias=alias, db_name=r['database'], table_name=r['table'], index_name=r['index'],
+            fragmentation=r['fragmentation'], page_count=r['pages'], last_scanned=now
+        ))
+    if not rows:
+        db.session.add(IndexCache(server_alias=alias, db_name='[System_Clean]', table_name='[System_Clean]',
+                                  index_name='[No_Fragmentation]', fragmentation=0.0, page_count=0, last_scanned=now))
+    db.session.commit()
 
 # ==========================================
 # ⏱️ BACKGROUND SCANNER LOGIC
@@ -137,32 +275,40 @@ def perform_table_scan(server, engine, force=False):
     try:
         with engine.connect() as conn:
             # --- 🛡️ EXCLUDE SYSTEM DATABASES ---
-            safe_dbs_query = text("SELECT name FROM sys.databases WHERE state_desc = 'ONLINE' AND database_id > 4 AND HAS_DBACCESS(name) = 1 AND name NOT IN ('ReportServer', 'ReportServerTempDB', 'SSISDB');")
-            safe_dbs = [row['name'] for row in conn.execute(safe_dbs_query).mappings()]
-            
+            safe_dbs_query = text("SELECT name, QUOTENAME(name) AS qname FROM sys.databases WHERE state_desc = 'ONLINE' AND database_id > 4 AND HAS_DBACCESS(name) = 1 AND name NOT IN ('ReportServer', 'ReportServerTempDB', 'SSISDB');")
+            safe_dbs = [(row['name'], row['qname']) for row in conn.execute(safe_dbs_query).mappings()]
+
             if not safe_dbs:
                 return
-                
+
             union_queries = []
-            for db_name in safe_dbs:
+            params = {'cutoff': dead_cutoff()}
+            for i, (db_name, qname) in enumerate(safe_dbs):
+                if not qname:
+                    continue
+                pname = f'db_{i}'
+                params[pname] = db_name
                 union_queries.append(f"""
-                SELECT '{db_name}' COLLATE DATABASE_DEFAULT AS DatabaseName,
+                SELECT :{pname} COLLATE DATABASE_DEFAULT AS DatabaseName,
                        s.name COLLATE DATABASE_DEFAULT AS SchemaName,
                        t.name COLLATE DATABASE_DEFAULT AS TableName,
                        SUM(p.rows) AS TotalRows,
                        MAX(ius.last_user_update) AS LastUserUpdate,
                        MAX(ius.last_user_scan) AS LastUserScan,
                        MAX(ius.last_user_seek) AS LastUserSeek
-                FROM [{db_name}].sys.tables t WITH (NOLOCK)
-                INNER JOIN [{db_name}].sys.schemas s WITH (NOLOCK) ON t.schema_id = s.schema_id
-                INNER JOIN [{db_name}].sys.partitions p WITH (NOLOCK) ON t.object_id = p.object_id AND p.index_id IN (0, 1)
-                LEFT JOIN sys.dm_db_index_usage_stats ius WITH (NOLOCK) ON t.object_id = ius.object_id AND ius.database_id = DB_ID('{db_name}')
+                FROM {qname}.sys.tables t WITH (NOLOCK)
+                INNER JOIN {qname}.sys.schemas s WITH (NOLOCK) ON t.schema_id = s.schema_id
+                INNER JOIN {qname}.sys.partitions p WITH (NOLOCK) ON t.object_id = p.object_id AND p.index_id IN (0, 1)
+                LEFT JOIN sys.dm_db_index_usage_stats ius WITH (NOLOCK) ON t.object_id = ius.object_id AND ius.database_id = DB_ID(:{pname})
                 WHERE t.is_ms_shipped = 0
                 GROUP BY s.name, t.name
                 """)
-            
+
+            if not union_queries:
+                return
+
             final_query = " UNION ALL ".join(union_queries)
-            
+
             wrapper_query = text(f"""
             WITH AllTables AS (
                 {final_query}
@@ -170,9 +316,9 @@ def perform_table_scan(server, engine, force=False):
             CategorizedTables AS (
                 SELECT DatabaseName, SchemaName, TableName, TotalRows, LastUserUpdate, LastUserScan, LastUserSeek,
                 CASE 
-                    WHEN (LastUserUpdate IS NULL OR LastUserUpdate <= '2024-12-31') AND (LastUserScan IS NULL OR LastUserScan <= '2024-12-31') AND (LastUserSeek IS NULL OR LastUserSeek <= '2024-12-31') THEN 'SAFE TO PURGE: Dead Table'
-                    WHEN (LastUserUpdate IS NULL OR LastUserUpdate <= '2024-12-31') AND (LastUserScan > '2024-12-31' OR LastUserSeek > '2024-12-31') THEN 'LOOK CLOSER: Read-Only / Lookup Table'
-                    WHEN LastUserUpdate > '2024-12-31' THEN 'ACTIVE: Do Not Touch'
+                    WHEN (LastUserUpdate IS NULL OR LastUserUpdate <= :cutoff) AND (LastUserScan IS NULL OR LastUserScan <= :cutoff) AND (LastUserSeek IS NULL OR LastUserSeek <= :cutoff) THEN 'SAFE TO PURGE: Dead Table'
+                    WHEN (LastUserUpdate IS NULL OR LastUserUpdate <= :cutoff) AND (LastUserScan > :cutoff OR LastUserSeek > :cutoff) THEN 'LOOK CLOSER: Read-Only / Lookup Table'
+                    WHEN LastUserUpdate > :cutoff THEN 'ACTIVE: Do Not Touch'
                     ELSE 'REVIEW: Unknown State' 
                 END AS CleanupStatus
                 FROM AllTables
@@ -193,8 +339,8 @@ def perform_table_scan(server, engine, force=False):
                 END,
                 DatabaseName, TotalRows DESC;
             """)
-            
-            results = conn.execute(wrapper_query).mappings()
+
+            results = conn.execute(wrapper_query, params).mappings()
             
             TableStatsCache.query.filter_by(server_alias=server.alias).delete()
             current_time = datetime.datetime.now(datetime.UTC)
@@ -223,12 +369,16 @@ def perform_table_scan(server, engine, force=False):
 def perform_index_scan(server, engine, force=False):
     try:
         with engine.connect() as conn:
-            # --- 🛡️ EXCLUDE SYSTEM DATABASES ---
-            dbs = conn.execute(text("SELECT name FROM sys.databases WHERE database_id > 4 AND state_desc = 'ONLINE' AND name NOT IN ('ReportServer', 'ReportServerTempDB', 'SSISDB')")).mappings()
-            
+            conn.execute(text("SET DEADLOCK_PRIORITY LOW"))
+            conn.execute(text("SET LOCK_TIMEOUT 2000"))
+            dbs = conn.execute(text("SELECT name, QUOTENAME(name) AS qname FROM sys.databases WHERE database_id > 4 AND state_desc = 'ONLINE' AND name NOT IN ('ReportServer', 'ReportServerTempDB', 'SSISDB')")).mappings().all()
+
             for db_row in dbs:
                 db_name = db_row['name']
-                
+                qname = db_row['qname']
+                if not db_name or not qname:
+                    continue
+
                 if not force:
                     latest_cache = IndexCache.query.filter_by(server_alias=server.alias, db_name=db_name).order_by(IndexCache.last_scanned.desc()).first()
                     if latest_cache:
@@ -239,70 +389,66 @@ def perform_index_scan(server, engine, force=False):
 
                 print(f"     [🔎] Scanning Indexes: {db_name} (Throttled Mode)...")
                 try:
-                    pwd = decrypt_password(server.password)
-                    host_str = f"{server.host},{server.port}" if server.port else server.host
-                    raw_conn_str = f"DRIVER={{ODBC Driver 17 for SQL Server}};SERVER={host_str};DATABASE={db_name};UID={server.user};PWD={pwd};Encrypt=yes;TrustServerCertificate=yes;"
-                    
-                    with pyodbc.connect(raw_conn_str, timeout=30) as raw_conn:
-                        cursor = raw_conn.cursor()
-                        cursor.execute("SET DEADLOCK_PRIORITY LOW; SET LOCK_TIMEOUT 2000;")
-                        
-                        target_query = """
-                        SELECT i.object_id, i.index_id, OBJECT_NAME(i.object_id) AS TableName, i.name AS IndexName
-                        FROM sys.indexes i WITH (NOLOCK)
-                        INNER JOIN sys.dm_db_partition_stats ps WITH (NOLOCK) ON i.object_id = ps.object_id AND i.index_id = ps.index_id
-                        WHERE i.name IS NOT NULL
-                        GROUP BY i.object_id, i.index_id, i.name, OBJECT_NAME(i.object_id)
-                        HAVING SUM(ps.used_page_count) > 1000
-                        """
-                        cursor.execute(target_query)
-                        targets = cursor.fetchall()
-                        
-                        IndexCache.query.filter_by(server_alias=server.alias, db_name=db_name).delete()
+                    target_query = text(f"""
+                    SELECT i.object_id, i.index_id,
+                           OBJECT_NAME(i.object_id, DB_ID(:db_name)) AS TableName,
+                           i.name AS IndexName
+                    FROM {qname}.sys.indexes i WITH (NOLOCK)
+                    INNER JOIN {qname}.sys.dm_db_partition_stats ps WITH (NOLOCK)
+                            ON i.object_id = ps.object_id AND i.index_id = ps.index_id
+                    WHERE i.name IS NOT NULL
+                    GROUP BY i.object_id, i.index_id, i.name
+                    HAVING SUM(ps.used_page_count) > 1000
+                    """)
+                    targets = conn.execute(target_query, {'db_name': db_name}).mappings().all()
+
+                    IndexCache.query.filter_by(server_alias=server.alias, db_name=db_name).delete()
+                    db.session.commit()
+
+                    current_time = datetime.datetime.now(datetime.UTC)
+                    found_fragmentation = False
+
+                    for t in targets:
+                        try:
+                            scan_query = text("""
+                            SELECT ROUND(avg_fragmentation_in_percent, 2) AS Fragmentation, page_count AS PageCount
+                            FROM sys.dm_db_index_physical_stats(DB_ID(:db_name), :object_id, :index_id, NULL, 'LIMITED')
+                            WHERE avg_fragmentation_in_percent > 10.0;
+                            """)
+                            res = conn.execute(scan_query, {
+                                'db_name': db_name,
+                                'object_id': t['object_id'],
+                                'index_id': t['index_id']
+                            }).mappings().first()
+
+                            if res:
+                                found_fragmentation = True
+                                new_idx = IndexCache(
+                                    server_alias=server.alias, db_name=db_name,
+                                    table_name=t['TableName'], index_name=t['IndexName'],
+                                    fragmentation=res['Fragmentation'], page_count=res['PageCount'],
+                                    last_scanned=current_time
+                                )
+                                db.session.add(new_idx)
+                                db.session.commit()
+                            time.sleep(1.5)
+                        except Exception as e:
+                            print(f"     [!] Skipped index {t['IndexName']}: {str(e)}")
+                            db.session.rollback()
+                            continue
+
+                    if not found_fragmentation:
+                        clean_marker = IndexCache(
+                            server_alias=server.alias, db_name=db_name,
+                            table_name="[System_Clean]", index_name="[No_Fragmentation]",
+                            fragmentation=0.0, page_count=0, last_scanned=current_time
+                        )
+                        db.session.add(clean_marker)
                         db.session.commit()
-                        
-                        current_time = datetime.datetime.now(datetime.UTC)
-                        found_fragmentation = False
-                        
-                        for t in targets:
-                            try:
-                                scan_query = f"""
-                                SELECT ROUND(avg_fragmentation_in_percent, 2) AS Fragmentation, page_count AS PageCount
-                                FROM sys.dm_db_index_physical_stats(DB_ID(), {t.object_id}, {t.index_id}, NULL, 'LIMITED')
-                                WHERE avg_fragmentation_in_percent > 10.0;
-                                """
-                                cursor.execute(scan_query)
-                                res = cursor.fetchone()
-                                
-                                if res:
-                                    found_fragmentation = True
-                                    new_idx = IndexCache(server_alias=server.alias, db_name=db_name, table_name=t.TableName, index_name=t.IndexName, fragmentation=res.Fragmentation, page_count=res.PageCount, last_scanned=current_time)
-                                    db.session.add(new_idx)
-                                    db.session.commit()
-                                time.sleep(1.5)
-                            except pyodbc.Error:
-                                print(f"     [!] Skipped index {t.IndexName} due to locking.")
-                                continue
-                            except Exception as e:
-                                print(f"     [!] Error processing {db_name}: {str(e)}")
-                                db.session.rollback()
-                                continue
-                                
-                        if not found_fragmentation:
-                            clean_marker = IndexCache(
-                                server_alias=server.alias, 
-                                db_name=db_name, 
-                                table_name="[System_Clean]", 
-                                index_name="[No_Fragmentation]", 
-                                fragmentation=0.0, 
-                                page_count=0, 
-                                last_scanned=current_time
-                            )
-                            db.session.add(clean_marker)
-                            db.session.commit()
-                                
+
                 except Exception as e:
-                    print(f"  [!] Error connecting to {server.alias}: {str(e)}")
+                    print(f"  [!] Error scanning {db_name}: {str(e)}")
+                    db.session.rollback()
     except Exception as e:
         print(f"  [!] Error connecting to {server.alias}: {str(e)}")
 
@@ -314,13 +460,21 @@ def master_background_scan():
             print(f"  -> Connecting to Server: {server.alias}...")
             engine = get_target_engine(server.alias)
             if not engine: continue
-            
-            print(f"     [1/2] Updating Ghost Table Cache...")
-            perform_table_scan(server, engine)
-            
-            print(f"     [2/2] Updating Index Fragmentation Cache...")
-            perform_index_scan(server, engine)
-            
+
+            try:
+                if str(server.type or 'sqlserver').lower() == 'mysql':
+                    print("     [1/2] Updating MySQL Ghost Table Cache...")
+                    store_mysql_table_cache(server.alias, mysql_adapter.scan_ghost_tables(engine, dead_cutoff()))
+                    print("     [2/2] Updating MySQL Index Cache...")
+                    store_mysql_index_cache(server.alias, mysql_adapter.scan_indexes(engine))
+                else:
+                    print(f"     [1/2] Updating Ghost Table Cache...")
+                    perform_table_scan(server, engine)
+                    print(f"     [2/2] Updating Index Fragmentation Cache...")
+                    perform_index_scan(server, engine)
+            except Exception as e:
+                print(f"  [!] Skipped background scan for {server.alias}: {str(e)}")
+                audit('background_scan', alias=server.alias, success=False, detail=str(e))
     print(f"[{datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] ✅ MASTER BACKGROUND SCAN COMPLETE.\n")
 
 # ==========================================
@@ -339,20 +493,35 @@ def login_required(f):
 # ==========================================
 @app.route('/')
 def index():
-    return render_template('index.html', logged_in=session.get('logged_in', False))
+    if '_csrf_token' not in session:
+        session['_csrf_token'] = secrets.token_urlsafe(32)
+    return render_template('index.html', logged_in=session.get('logged_in', False), csrf_token=session['_csrf_token'])
 
 @app.route('/api/login', methods=['POST'])
 def login():
-    data = request.json
-    if data.get('username') == ADMIN_USERNAME and data.get('password') == ADMIN_PASSWORD:
+    if rate_limited(LOGIN_ATTEMPTS, client_ip(), 5, 60):
+        audit('login_rate_limit', success=False, detail='too many attempts')
+        return jsonify({'error': 'Too many login attempts. Try again later.'}), 429
+    data = request.get_json(silent=True) or {}
+    user_ok = secrets.compare_digest(str(data.get('username', '')), str(ADMIN_USERNAME or ''))
+    pass_ok = secrets.compare_digest(str(data.get('password', '')), str(ADMIN_PASSWORD or ''))
+    if user_ok and pass_ok:
+        token = session.get('_csrf_token')
+        session.clear()
         session['logged_in'] = True
-        return jsonify({"success": True})
-    return jsonify({"error": "Invalid username or password"}), 401
+        session.permanent = True
+        if token:
+            session['_csrf_token'] = token
+        audit('login', success=True)
+        return jsonify({'success': True})
+    audit('login', success=False, detail='invalid credentials')
+    return jsonify({'error': 'Invalid username or password'}), 401
 
 @app.route('/api/logout', methods=['POST'])
 def logout():
+    audit('logout', success=True)
     session.clear()
-    return jsonify({"success": True})
+    return jsonify({'success': True})
 
 @app.route('/api/databases', methods=['GET'])
 @login_required
@@ -364,23 +533,31 @@ def get_databases():
 @login_required
 def add_server():
     try:
-        new_server = request.json
-        alias = new_server.get('alias')
-        if not alias: return jsonify({"error": "Server Alias Name is required"}), 400
-        if ServerConfig.query.filter_by(alias=alias).first(): return jsonify({"error": f"Server '{alias}' already exists!"}), 400
-        
+        new_server = request.get_json(silent=True) or {}
+        alias = str(new_server.get('alias', '')).strip()
+        platform = str(new_server.get('type', 'sqlserver')).strip().lower()
+        if not alias or not SAFE_NAME.fullmatch(alias):
+            return jsonify({'error': 'Invalid server alias'}), 400
+        if platform not in ALLOWED_PLATFORMS:
+            return jsonify({'error': 'Unsupported platform'}), 400
+        if MUTATION_WORDS.search(alias) or MUTATION_WORDS.search(str(new_server.get('host', ''))) or MUTATION_WORDS.search(str(new_server.get('user', ''))):
+            return jsonify({'error': 'Invalid characters in server fields'}), 400
+        if ServerConfig.query.filter_by(alias=alias).first():
+            return jsonify({'error': f"Server '{alias}' already exists!"}), 400
+
         server = ServerConfig(
-            alias=alias, host=new_server.get("host", ""), port=new_server.get("port", ""), 
-            type=new_server.get("type", "sqlserver"), user=new_server.get("user", ""), 
-            password=encrypt_password(new_server.get("password", "")),
-            is_disabled=new_server.get("is_disabled", False)
+            alias=alias, host=str(new_server.get('host', '')), port=str(new_server.get('port', '')),
+            type=platform, user=str(new_server.get('user', '')),
+            password=encrypt_password(new_server.get('password', '')),
+            is_disabled=new_server.get('is_disabled', False)
         )
         db.session.add(server)
         db.session.commit()
+        audit('server_add', alias=alias, success=True, detail='platform=' + platform)
         return jsonify({"success": True, "message": f"Server '{alias}' added successfully!"})
     except Exception as e:
         db.session.rollback()
-        return jsonify({"error": str(e)}), 500
+        return internal_error('server_add', e)
 
 @app.route('/api/servers/detail', methods=['GET'])
 @login_required
@@ -389,46 +566,50 @@ def get_server_detail():
     if not alias: return jsonify({"error": "No server provided"}), 400
     server = ServerConfig.query.filter_by(alias=alias).first()
     if server: 
-        return jsonify({"host": server.host, "port": server.port, "user": server.user, "is_disabled": server.is_disabled})
+        return jsonify({"host": server.host, "port": server.port, "user": server.user, "type": server.type, "is_disabled": server.is_disabled})
     return jsonify({"error": "Server not found"}), 404
 
 @app.route('/api/servers/edit', methods=['POST'])
 @login_required
 def edit_server():
     try:
-        data = request.json
-        original_alias = data.get('original_alias')
-        new_alias = data.get('alias')
-        
-        if not original_alias or not new_alias: return jsonify({"error": "Server Alias Name is required"}), 400
+        data = request.get_json(silent=True) or {}
+        original_alias = str(data.get('original_alias', '')).strip()
+        new_alias = str(data.get('alias', '')).strip()
+
+        if not original_alias or not new_alias or not SAFE_NAME.fullmatch(new_alias):
+            return jsonify({'error': 'Invalid server alias'}), 400
         server = ServerConfig.query.filter_by(alias=original_alias).first()
-        if not server: return jsonify({"error": "Server not found"}), 404
-        if original_alias != new_alias and ServerConfig.query.filter_by(alias=new_alias).first(): return jsonify({"error": f"A server named '{new_alias}' already exists!"}), 400
-        
-        if original_alias != new_alias and original_alias in target_engines:
-            del target_engines[original_alias]
-        elif original_alias in target_engines:
+        if not server:
+            return jsonify({'error': 'Server not found'}), 404
+        if original_alias != new_alias and ServerConfig.query.filter_by(alias=new_alias).first():
+            return jsonify({'error': f"A server named '{new_alias}' already exists!"}), 400
+        if MUTATION_WORDS.search(new_alias) or MUTATION_WORDS.search(str(data.get('host', ''))) or MUTATION_WORDS.search(str(data.get('user', ''))):
+            return jsonify({'error': 'Invalid characters in server fields'}), 400
+
+        if original_alias in target_engines:
             del target_engines[original_alias]
 
         server.alias = new_alias
-        server.host = data.get('host', server.host)
-        server.port = data.get('port', server.port)
-        server.user = data.get('user', server.user)
-        server.is_disabled = data.get('is_disabled', server.is_disabled) 
-        if data.get('password') and data.get('password').strip() != "":
-            server.password = encrypt_password(data['password'])
-            
+        server.host = str(data.get('host', server.host))
+        server.port = str(data.get('port', server.port))
+        server.user = str(data.get('user', server.user))
+        server.is_disabled = data.get('is_disabled', server.is_disabled)
+        if data.get('password') and str(data.get('password')).strip():
+            server.password = encrypt_password(str(data['password']))
+
         db.session.commit()
+        audit('server_edit', alias=new_alias, success=True)
         return jsonify({"success": True, "message": f"Server '{new_alias}' updated!"})
     except Exception as e:
         db.session.rollback()
-        return jsonify({"error": str(e)}), 500
+        return internal_error('server_edit', e)
 
 @app.route('/api/servers/delete', methods=['POST'])
 @login_required
 def delete_server():
     try:
-        alias = request.json.get('alias')
+        alias = str((request.get_json(silent=True) or {}).get('alias', '')).strip()
         server = ServerConfig.query.filter_by(alias=alias).first()
         if server:
             if alias in target_engines: del target_engines[alias]
@@ -436,11 +617,12 @@ def delete_server():
             TableStatsCache.query.filter_by(server_alias=alias).delete()
             db.session.delete(server)
             db.session.commit()
+            audit('server_delete', alias=alias, success=True)
             return jsonify({"success": True, "message": "Server deleted successfully."})
         return jsonify({"error": "Server not found"}), 404
     except Exception as e:
         db.session.rollback()
-        return jsonify({"error": str(e)}), 500
+        return internal_error('server_delete', e)
 
 @app.route('/api/metrics', methods=['GET'])
 @login_required
@@ -450,6 +632,15 @@ def get_metrics():
     
     if not engine:
         return jsonify({"error": "Server not found, invalid connection string, or server is marked as Disabled."}), 404
+
+    platform = get_platform(server_name)
+    if platform == 'mysql':
+        try:
+            data = mysql_adapter.get_metrics(engine, get_server(server_name))
+            audit('metrics', alias=server_name, success=True, detail='platform=mysql')
+            return jsonify(data)
+        except Exception as e:
+            return internal_error('metrics', e, alias=server_name)
 
     try:
         with engine.connect() as conn:
@@ -572,10 +763,10 @@ def get_metrics():
                 ISNULL(CONVERT(VARCHAR, u.MaxUpdate, 120), 'Never') AS LastWrite,
                 ISNULL(CONVERT(VARCHAR, (SELECT MAX(v) FROM (VALUES (u.MaxSeek), (u.MaxScan), (u.MaxLookup)) AS value(v)), 120), 'Never') AS LastRead,
                 CASE 
-                    WHEN (u.MaxUpdate IS NULL OR u.MaxUpdate <= '2024-12-31') 
-                     AND (u.MaxScan IS NULL OR u.MaxScan <= '2024-12-31') 
-                     AND (u.MaxSeek IS NULL OR u.MaxSeek <= '2024-12-31') 
-                     AND (u.MaxLookup IS NULL OR u.MaxLookup <= '2024-12-31') 
+                    WHEN (u.MaxUpdate IS NULL OR u.MaxUpdate <= :cutoff) 
+                     AND (u.MaxScan IS NULL OR u.MaxScan <= :cutoff) 
+                     AND (u.MaxSeek IS NULL OR u.MaxSeek <= :cutoff) 
+                     AND (u.MaxLookup IS NULL OR u.MaxLookup <= :cutoff) 
                     THEN 'SAFE TO RENAME/DETACH'
                     ELSE 'ACTIVE: DB has activity'
                 END AS ActionPlan
@@ -584,7 +775,7 @@ def get_metrics():
             WHERE d.database_id > 4 AND d.state_desc = 'ONLINE' AND d.name NOT IN ('ReportServer', 'ReportServerTempDB', 'SSISDB')
             ORDER BY ActionPlan DESC, d.name;
             """)
-            db_purge_stats = [{"database": r['DatabaseName'], "last_read": r['LastRead'], "last_write": r['LastWrite'], "action_plan": r['ActionPlan']} for r in conn.execute(db_purge_live_query).mappings()]
+            db_purge_stats = [{"database": r['DatabaseName'], "last_read": r['LastRead'], "last_write": r['LastWrite'], "action_plan": r['ActionPlan']} for r in conn.execute(db_purge_live_query, {'cutoff': dead_cutoff()}).mappings()]
 
 
             # --- HEALTH METRICS ---
@@ -655,30 +846,49 @@ def get_metrics():
                 "table_usage_stats": table_stats, "table_cache_time": table_cache_time,
                 "db_purge_stats": db_purge_stats,
                 "tempdb_files": tempdb_files, "vlfs": vlfs, "memory_clerks": memory_clerks, "plan_cache": plan_cache,
-                "index_cache_time": index_cache_time
+                "index_cache_time": index_cache_time,
+                "capabilities": {
+                    'databases': True, 'drives': True, 'cpu': True, 'wait_stats': True,
+                    'ram_usage': True, 'memory_clerks': True, 'plan_cache': True, 'io_latency': True,
+                    'running_jobs': True, 'failed_jobs': True, 'ag_sync': True, 'vlf': True,
+                    'tempdb': True, 'suspect_pages': True, 'error_logs': True, 'brute_force': True,
+                    'restore_history': True, 'missing_indexes': True, 'ghost_tables': True,
+                    'indexes': True, 'security': True
+                }
             })
 
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return internal_error('metrics', e, alias=server_name)
 
 @app.route('/api/tables/refresh_cache', methods=['POST'])
 @login_required
 def refresh_table_cache():
-    data = request.json
-    server_alias = data.get('server')
+    data = request.get_json(silent=True) or {}
+    server_alias = str(data.get('server', '')).strip()
     is_global = data.get('is_global', False)
     current = data.get('current', '?')
     total = data.get('total', '?')
 
     if not server_alias:
         return jsonify({"error": "No server specified"}), 400
-    
+    if rate_limited(SCAN_ATTEMPTS, f'tables:{client_ip()}:{server_alias}', 2, 60):
+        audit('table_scan_rate_limit', alias=server_alias, success=False)
+        return jsonify({'error': 'Scan requested too often. Wait a moment.'}), 429
+
     server = ServerConfig.query.filter_by(alias=server_alias).first()
     engine = get_target_engine(server_alias)
     if not server or not engine:
         return jsonify({"error": "Server connection invalid"}), 400
 
-    # Print formatting to the .bat console
+    if get_platform(server_alias) == 'mysql':
+        try:
+            rows = mysql_adapter.scan_ghost_tables(engine, dead_cutoff())
+            store_mysql_table_cache(server_alias, rows)
+            audit('table_scan', alias=server_alias, success=True, detail='platform=mysql')
+            return jsonify({'success': True, 'message': f'MySQL ghost table cache updated ({len(rows)} tables).'})
+        except Exception as e:
+            return internal_error('table_scan', e, alias=server_alias)
+
     now = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     if is_global:
         print(f"\n[{now}] [Update Global Cache] [{current}/{total}] 👻 Syncing Ghost Tables for: {server_alias}...")
@@ -686,7 +896,7 @@ def refresh_table_cache():
         print(f"\n[{now}] [Targeted Scan] 👻 Syncing Ghost Tables for: {server_alias}...")
 
     perform_table_scan(server, engine, force=True)
-    
+    audit('table_scan', alias=server_alias, success=True)
     print(f"[{datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] ✅ Completed Ghost Table Scan for {server_alias}.")
     return jsonify({"success": True})
 
@@ -694,21 +904,32 @@ def refresh_table_cache():
 @app.route('/api/indexes/refresh_cache', methods=['POST'])
 @login_required
 def refresh_index_cache():
-    data = request.json
-    server_alias = data.get('server')
+    data = request.get_json(silent=True) or {}
+    server_alias = str(data.get('server', '')).strip()
     is_global = data.get('is_global', False)
     current = data.get('current', '?')
     total = data.get('total', '?')
 
     if not server_alias:
         return jsonify({"error": "No server specified"}), 400
-    
+    if rate_limited(SCAN_ATTEMPTS, f'indexes:{client_ip()}:{server_alias}', 2, 60):
+        audit('index_scan_rate_limit', alias=server_alias, success=False)
+        return jsonify({'error': 'Scan requested too often. Wait a moment.'}), 429
+
     server = ServerConfig.query.filter_by(alias=server_alias).first()
     engine = get_target_engine(server_alias)
     if not server or not engine:
         return jsonify({"error": "Server connection invalid"}), 400
 
-    # Print formatting to the .bat console
+    if get_platform(server_alias) == 'mysql':
+        try:
+            rows = mysql_adapter.scan_indexes(engine)
+            store_mysql_index_cache(server_alias, rows)
+            audit('index_scan', alias=server_alias, success=True, detail='platform=mysql')
+            return jsonify({'success': True, 'message': f'MySQL index cache updated ({len(rows)} indexes).'})
+        except Exception as e:
+            return internal_error('index_scan', e, alias=server_alias)
+
     now = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     if is_global:
         print(f"\n[{now}] [Update Global Cache] [{current}/{total}] ⚡ Syncing Indexes for: {server_alias}...")
@@ -716,7 +937,7 @@ def refresh_index_cache():
         print(f"\n[{now}] [Targeted Scan] ⚡ Syncing Indexes for: {server_alias}...")
 
     perform_index_scan(server, engine, force=True)
-    
+    audit('index_scan', alias=server_alias, success=True)
     print(f"[{datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] ✅ Completed Index Scan for {server_alias}.")
     return jsonify({"success": True})
 
@@ -726,17 +947,26 @@ def refresh_index_cache():
 def get_tables():
     server_name = request.args.get('server')
     db_name = request.args.get('db')
-    
+
     engine = get_target_engine(server_name)
     if not engine: return jsonify({"error": "Server not found"}), 404
-    
+
+    if get_platform(server_name) == 'mysql':
+        tables = mysql_adapter.list_tables(engine, db_name)
+        if tables is None: return jsonify({'error': 'Invalid database'}), 400
+        audit('tables_list', alias=server_name, db=db_name, success=True, detail='platform=mysql')
+        return jsonify({'tables': tables})
+
+    qdb = mssql_quote_db(engine, db_name)
+    if not qdb: return jsonify({"error": "Invalid database"}), 400
+
     try:
         with engine.connect() as conn:
-            conn.execute(text(f"USE [{db_name}]"))
-            tables = [row['name'] for row in conn.execute(text("SELECT name FROM sys.tables WHERE is_ms_shipped = 0 ORDER BY name;")).mappings()]
+            tables = [row['name'] for row in conn.execute(text(f"SELECT name FROM {qdb}.sys.tables WHERE is_ms_shipped = 0 ORDER BY name;")).mappings()]
+            audit('tables_list', alias=server_name, db=db_name, success=True)
             return jsonify({"tables": tables})
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return internal_error('tables_list', e, alias=server_name, db=db_name)
 
 # ---------- CACHED INDEX CHECKING ----------
 @app.route('/api/indexes', methods=['GET'])
@@ -745,32 +975,63 @@ def get_indexes():
     server_name = request.args.get('server')
     db_name = request.args.get('db')
     table_name = request.args.get('table', 'all')
-    
+
+    engine = get_target_engine(server_name)
+    if not engine: return jsonify({"error": "Server not found"}), 404
+
     query = IndexCache.query.filter_by(server_alias=server_name, db_name=db_name)
     if table_name and table_name != 'all': query = query.filter_by(table_name=table_name)
     cached_results = query.all()
-    
     if cached_results:
         indexes = [{"table": r.table_name, "index": r.index_name, "fragmentation": r.fragmentation, "pages": r.page_count} for r in cached_results if r.table_name != "[System_Clean]"]
         return jsonify({"indexes": indexes, "cached": True})
-        
-    engine = get_target_engine(server_name)
-    if not engine: return jsonify({"error": "Server not found"}), 404
-    
+
+    if get_platform(server_name) == 'mysql':
+        rows = mysql_adapter.get_indexes(engine, db_name, table_name)
+        if rows is None:
+            return jsonify({'error': 'Invalid database or table'}), 400
+        indexes = [{"table": r['table'], "index": r['index'], "fragmentation": r['fragmentation'], "pages": r['pages']} for r in rows]
+        audit('indexes_scan', alias=server_name, db=db_name, success=True, detail='platform=mysql')
+        return jsonify({"indexes": indexes, "cached": False})
+
+    qdb = mssql_quote_db(engine, db_name)
+    if not qdb: return jsonify({"error": "Invalid database"}), 400
+    if table_name and table_name != 'all':
+        _, qtable = mssql_quote_table(engine, db_name, table_name)
+        if not qtable: return jsonify({"error": "Invalid table"}), 400
+
     try:
+        table_filter = " AND OBJECT_NAME(i.object_id, DB_ID(:db_name)) = :t_name " if table_name and table_name != 'all' else ""
+        index_query = text(f"""
+        WITH LargeIndexes AS (
+            SELECT i.object_id, i.index_id, i.name AS IndexName, SUM(ps.used_page_count) AS TotalPages
+            FROM {qdb}.sys.indexes i WITH (NOLOCK)
+            INNER JOIN {qdb}.sys.dm_db_partition_stats ps WITH (NOLOCK)
+                    ON i.object_id = ps.object_id AND i.index_id = ps.index_id
+            WHERE i.name IS NOT NULL {table_filter}
+            GROUP BY i.object_id, i.index_id, i.name
+            HAVING SUM(ps.used_page_count) > 1000
+        )
+        SELECT OBJECT_NAME(li.object_id, DB_ID(:db_name)) AS TableName,
+               li.IndexName,
+               ROUND(ips.avg_fragmentation_in_percent, 2) AS Fragmentation,
+               ips.page_count AS PageCount
+        FROM LargeIndexes li
+        CROSS APPLY sys.dm_db_index_physical_stats(DB_ID(:db_name), li.object_id, li.index_id, NULL, 'LIMITED') ips
+        WHERE ips.avg_fragmentation_in_percent > 10.0
+        ORDER BY ips.avg_fragmentation_in_percent DESC;
+        """)
+        params = {'db_name': db_name}
+        if table_name and table_name != 'all':
+            params['t_name'] = table_name
         with engine.connect() as conn:
-            conn.execute(text(f"USE [{db_name}]"))
-            table_filter = " AND OBJECT_NAME(i.object_id) = :t_name " if table_name and table_name != 'all' else ""
-            
-            index_query = text(f"WITH LargeIndexes AS (SELECT i.object_id, i.index_id, i.name AS IndexName, SUM(ps.used_page_count) AS TotalPages FROM sys.indexes i WITH (NOLOCK) INNER JOIN sys.dm_db_partition_stats ps WITH (NOLOCK) ON i.object_id = ps.object_id AND i.index_id = ps.index_id WHERE i.name IS NOT NULL {table_filter} GROUP BY i.object_id, i.index_id, i.name HAVING SUM(ps.used_page_count) > 1000) SELECT OBJECT_NAME(li.object_id) AS TableName, li.IndexName, ROUND(ips.avg_fragmentation_in_percent, 2) AS Fragmentation, ips.page_count AS PageCount FROM LargeIndexes li CROSS APPLY sys.dm_db_index_physical_stats(DB_ID(), li.object_id, li.index_id, NULL, 'LIMITED') ips WHERE ips.avg_fragmentation_in_percent > 10.0 ORDER BY ips.avg_fragmentation_in_percent DESC;")
-            
             indexes = []
-            params = {"t_name": table_name} if table_name and table_name != 'all' else {}
             for row in conn.execute(index_query, params).mappings():
                 indexes.append({"table": row['TableName'], "index": row['IndexName'], "fragmentation": row['Fragmentation'], "pages": row['PageCount']})
-            return jsonify({"indexes": indexes, "cached": False})
+        audit('indexes_scan', alias=server_name, db=db_name, success=True)
+        return jsonify({"indexes": indexes, "cached": False})
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return internal_error('indexes_scan', e, alias=server_name, db=db_name)
 
 # ---------- POST-RESTORE SECURITY VALIDATOR ----------
 @app.route('/api/security', methods=['GET'])
@@ -778,18 +1039,40 @@ def get_indexes():
 def get_security():
     server_name = request.args.get('server')
     db_name = request.args.get('db')
-    
+
     engine = get_target_engine(server_name)
     if not engine: return jsonify({"error": "Server not found"}), 404
-        
+
+    if get_platform(server_name) == 'mysql':
+        data = mysql_adapter.get_security(engine, db_name)
+        if data is None:
+            return jsonify({'error': 'Invalid database'}), 400
+        audit('security_scan', alias=server_name, db=db_name, success=True, detail='platform=mysql')
+        return jsonify(data)
+
+    qdb = mssql_quote_db(engine, db_name)
+    if not qdb: return jsonify({"error": "Invalid database"}), 400
+
     try:
         with engine.connect() as conn:
-            conn.execute(text(f"USE [{db_name}]"))
-            orphaned = [{"user": r['UserName'], "type": r['UserType']} for r in conn.execute(text("SELECT dp.name AS UserName, dp.type_desc AS UserType FROM sys.database_principals dp LEFT JOIN sys.server_principals sp ON dp.sid = sp.sid WHERE sp.sid IS NULL AND dp.type IN ('S', 'U', 'G') AND dp.principal_id > 4 AND dp.name NOT IN ('dbo', 'guest', 'sys', 'INFORMATION_SCHEMA');")).mappings()]
-            owners = [{"user": r['UserName'], "type": r['UserType']} for r in conn.execute(text("SELECT dp.name AS UserName, dp.type_desc AS UserType FROM sys.database_role_members drm JOIN sys.database_principals dp ON drm.member_principal_id = dp.principal_id JOIN sys.database_principals rp ON drm.role_principal_id = rp.principal_id WHERE rp.name = 'db_owner' AND dp.name <> 'dbo';")).mappings()]
-            return jsonify({"orphaned": orphaned, "owners": owners})
+            orphaned = [{"user": r['UserName'], "type": r['UserType']} for r in conn.execute(text(f"""
+                SELECT dp.name AS UserName, dp.type_desc AS UserType
+                FROM {qdb}.sys.database_principals dp
+                LEFT JOIN sys.server_principals sp ON dp.sid = sp.sid
+                WHERE sp.sid IS NULL AND dp.type IN ('S', 'U', 'G') AND dp.principal_id > 4
+                  AND dp.name NOT IN ('dbo', 'guest', 'sys', 'INFORMATION_SCHEMA');
+            """)).mappings()]
+            owners = [{"user": r['UserName'], "type": r['UserType']} for r in conn.execute(text(f"""
+                SELECT dp.name AS UserName, dp.type_desc AS UserType
+                FROM {qdb}.sys.database_role_members drm
+                JOIN {qdb}.sys.database_principals dp ON drm.member_principal_id = dp.principal_id
+                JOIN {qdb}.sys.database_principals rp ON drm.role_principal_id = rp.principal_id
+                WHERE rp.name = 'db_owner' AND dp.name <> 'dbo';
+            """)).mappings()]
+        audit('security_scan', alias=server_name, db=db_name, success=True)
+        return jsonify({"orphaned": orphaned, "owners": owners})
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return internal_error('security_scan', e, alias=server_name, db=db_name)
 
 # ==========================================
 # 🚀 INITIALIZATION & MIGRATION
@@ -827,5 +1110,5 @@ if __name__ == '__main__':
         
     # Use Waitress for production instead
     from waitress import serve
-    print("Starting production server on http://0.0.0.0:5000")
-    serve(app, host='0.0.0.0', port=5000)
+    print(f"Starting production server on http://{BIND_HOST}:{BIND_PORT}")
+    serve(app, host=BIND_HOST, port=BIND_PORT)

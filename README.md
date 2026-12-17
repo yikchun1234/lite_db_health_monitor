@@ -75,6 +75,26 @@ Before running the application, ensure you have the following installed:
 
 ---
 
+### 🗄️ Database Platforms
+
+- **Microsoft SQL Server** (default): full health checks as before.
+- **MySQL / MariaDB**: select `MySQL / MariaDB` in the **Add Server** dialog. Port defaults to `3306`.
+  - Requires `PyMySQL` (`pip install -r requirements.txt`).
+  - Use a **read-only** account with access to `information_schema` / `performance_schema`.
+  - MySQL does not expose SQL Server concepts such as AG sync, VLFs, TempDB contention, drives, or SQL Agent jobs; those cards are hidden automatically per-platform.
+  - “Dead table” and database detach checks use a rolling cutoff of **today minus 2 years**.
+
+### 🔒 Security Notes
+
+- All POST/PUT/PATCH/DELETE requests require a CSRF token.
+- Login is rate-limited; scans are rate-limited per server.
+- Sessions expire server-side after 5 minutes of inactivity.
+- Database and table names are validated against the live catalog before use; no raw identifier concatenation from user input.
+- The app binds to `127.0.0.1` by default. For LAN use, set `BIND_HOST=0.0.0.0` in `.env` and put it behind HTTPS before any public exposure.
+- Audit trails are written to `audit.log` in the project folder.
+
+---
+
 ### 📄 License & Usage
 
 * **Non-Commercial Use Only:** This project is strictly for personal, educational, and non-commercial use. You may not use this application or its source code for any business, commercial, or monetized purposes.

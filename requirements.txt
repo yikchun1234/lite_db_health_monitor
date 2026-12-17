@@ -6,3 +6,4 @@ SQLAlchemy
 APScheduler
 python-dotenv
 waitress
+PyMySQL
