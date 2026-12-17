@@ -14,6 +14,7 @@ import time
 import secrets
 import re
 from collections import defaultdict
+from types import SimpleNamespace
 from dotenv import load_dotenv
 from adapters import ADAPTERS, mysql as mysql_adapter
 from adapters import mariadb, postgresql, oracle
@@ -31,6 +32,7 @@ app.config['PERMANENT_SESSION_LIFETIME'] = datetime.timedelta(minutes=SESSION_ID
 BIND_HOST = os.getenv('BIND_HOST', '127.0.0.1')   # LAN requires explicit opt-in
 BIND_PORT = int(os.getenv('BIND_PORT', '5000'))
 AUDIT_LOG = os.getenv('AUDIT_LOG', 'audit.log')
+AUDIT_MAX_BYTES = int(os.getenv('AUDIT_MAX_BYTES', str(5 * 1024 * 1024)))
 LOGIN_ATTEMPTS = defaultdict(list)
 SCAN_ATTEMPTS = defaultdict(list)
 SAFE_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_ .$\-]*$")
@@ -57,6 +59,20 @@ def client_ip():
     except Exception:
         return 'system'
 
+def redact_detail(detail):
+    text = str(detail)
+    text = re.sub(r'(?i)\b(PWD|PASSWORD|PASS|SECRET|TOKEN|KEY)\s*=\s*[^;&,\s]+', r'\1=***', text)
+    text = re.sub(r'(?i)\b(password|pwd|pass|secret|token|key)\s*[:=]\s*[^;&,\s]+', r'\1=***', text)
+    return text[:500]
+
+def rotate_audit_if_needed():
+    try:
+        if os.path.exists(AUDIT_LOG) and os.path.getsize(AUDIT_LOG) >= AUDIT_MAX_BYTES:
+            stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+            os.replace(AUDIT_LOG, f'{AUDIT_LOG}.{stamp}')
+    except Exception:
+        pass
+
 def audit(action, alias='', db='', success=True, detail=''):
     try:
         record = {
@@ -66,8 +82,9 @@ def audit(action, alias='', db='', success=True, detail=''):
             'alias': alias,
             'db': db,
             'success': bool(success),
-            'detail': str(detail)[:500]
+            'detail': redact_detail(detail)
         }
+        rotate_audit_if_needed()
         with open(AUDIT_LOG, 'a', encoding='utf-8') as f:
             f.write(json.dumps(record, ensure_ascii=False) + '\n')
     except Exception:
@@ -594,6 +611,73 @@ def get_server_detail():
     if server: 
         return jsonify({"host": server.host, "port": server.port, "user": server.user, "type": server.type, "service_name": server.service_name or '', "is_disabled": server.is_disabled})
     return jsonify({"error": "Server not found"}), 404
+
+@app.route('/api/servers/test', methods=['POST'])
+@login_required
+def test_server_connection():
+    if rate_limited(SCAN_ATTEMPTS, f'test:{client_ip()}', 5, 60):
+        audit('server_test_rate_limit', success=False)
+        return jsonify({'error': 'Too many connection tests. Wait a moment.'}), 429
+
+    data = request.get_json(silent=True) or {}
+    platform = str(data.get('type', 'sqlserver')).strip().lower()
+    if platform not in ALLOWED_PLATFORMS:
+        return jsonify({'error': 'Unsupported platform'}), 400
+    service = normalize_service(platform, data.get('service_name'))
+    if platform == 'oracle' and not service:
+        return jsonify({'error': 'Oracle service name is required'}), 400
+    if service is None:
+        return jsonify({'error': 'Invalid service name'}), 400
+
+    host = str(data.get('host', '')).strip()
+    port = str(data.get('port', '')).strip()
+    user = str(data.get('user', '')).strip()
+    if not host or not user:
+        return jsonify({'error': 'Host and username are required'}), 400
+
+    password = str(data.get('password', '')).strip()
+    if not password:
+        alias = str(data.get('alias') or data.get('original_alias') or '').strip()
+        stored = get_server(alias)
+        if stored:
+            password = decrypt_password(stored.password)
+    if not password:
+        return jsonify({'error': 'Password is required to test a new server'}), 400
+
+    fake = SimpleNamespace(host=host, port=port, user=user, service_name=service)
+    engine = None
+    try:
+        if platform == 'sqlserver':
+            host_str = f'{host},{port}' if port else host
+            conn_str = f'DRIVER={{ODBC Driver 17 for SQL Server}};SERVER={host_str};DATABASE=master;UID={user};PWD={password};Encrypt=yes;TrustServerCertificate=yes;Connection Timeout=5;'
+            conn_url = URL.create('mssql+pyodbc', query={'odbc_connect': conn_str})
+            probe = text('SELECT 1 AS ok;')
+        elif platform in ('mysql', 'mariadb'):
+            adapter = mysql_adapter if platform == 'mysql' else mariadb
+            conn_url = adapter.connect_url(fake, password)
+            probe = text('SELECT 1 AS ok;')
+        elif platform == 'postgresql':
+            conn_url = postgresql.connect_url(fake, password)
+            probe = text('SELECT 1 AS ok;')
+        else:
+            conn_url = oracle.connect_url(fake, password)
+            probe = text('SELECT 1 AS ok FROM DUAL;')
+
+        engine = create_engine(conn_url, poolclass=NullPool, pool_pre_ping=True)
+        with engine.connect() as conn:
+            conn.execute(probe)
+        audit('server_test', alias=str(data.get('alias', '')), success=True, detail='platform=' + platform)
+        return jsonify({'success': True, 'message': 'Connection OK'})
+    except Exception as e:
+        detail = redact_detail(f'{type(e).__name__}: {e}')
+        audit('server_test', alias=str(data.get('alias', '')), success=False, detail=detail)
+        return jsonify({'success': False, 'error': 'Connection failed', 'detail': detail}), 400
+    finally:
+        if engine is not None:
+            try:
+                engine.dispose()
+            except Exception:
+                pass
 
 @app.route('/api/servers/edit', methods=['POST'])
 @login_required

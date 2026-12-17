@@ -426,6 +426,14 @@
 </div>
 
 <script>
+// Escape values before inserting them into innerHTML. Keeps API data plain text.
+window.esc = function(value) {
+  if (value === null || value === undefined) return '';
+  return String(value).replace(/[&<>"']/g, function(ch) {
+    return {'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[ch];
+  });
+};
+
 function showToast(message, type = 'success') {
     const container = document.getElementById('toastContainer');
     const toast = document.createElement('div');
@@ -1197,6 +1205,7 @@ function attemptLogin() {
             <label for="newIsDisabled" style="margin: 0; cursor: pointer;">Disable this server (Exclude from scans)</label>
         </div>
 
+        <button type="button" onclick="testServerConnection()" style="width: 100%; margin-bottom: 10px;" id="testConnBtn" class="btn-primary">Test Connection</button>
         <button onclick="submitServer()" style="width: 100%;" id="saveServerBtn" class="btn-success">Save Server</button>
     </div>
 </div>
@@ -1357,7 +1366,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const globalTooltip = document.getElementById('globalTooltip');
     document.addEventListener('mousemove', function(e) {
         if (e.target.classList && e.target.classList.contains('has-tooltip')) {
-            globalTooltip.innerHTML = e.target.getAttribute('data-tooltip');
+            globalTooltip.textContent = e.target.getAttribute('data-tooltip') || '';
             globalTooltip.style.opacity = '1';
             globalTooltip.style.visibility = 'visible';
 
@@ -1511,6 +1520,43 @@ function openAddServerModal(editMode = false) {
 
 function closeAddServerModal() {
     document.getElementById('addServerModal').style.display = 'none';
+}
+
+function testServerConnection() {
+    const payload = {
+        alias: document.getElementById('newAlias').value.trim(),
+        original_alias: currentEditAlias,
+        host: document.getElementById('newHost').value.trim(),
+        port: document.getElementById('newPort').value.trim(),
+        type: document.getElementById('newType').value,
+        service_name: document.getElementById('newServiceName').value.trim(),
+        user: document.getElementById('newUser').value.trim(),
+        password: document.getElementById('newPassword').value.trim()
+    };
+    if (!payload.host || !payload.user) return showToast("Host and username are required.", "error");
+    if (payload.type === 'oracle' && !payload.service_name) return showToast("Oracle service name is required.", "error");
+
+    const btn = document.getElementById('testConnBtn');
+    const oldText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = 'Testing...';
+
+    fetch('/api/servers/test', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(payload)
+    })
+    .then(res => res.json())
+    .then(data => {
+        btn.disabled = false;
+        btn.textContent = oldText;
+        showToast(data.error ? (data.detail || data.error) : data.message, data.error ? 'error' : 'success');
+    })
+    .catch(() => {
+        btn.disabled = false;
+        btn.textContent = oldText;
+        showToast("Failed to reach backend API.", "error");
+    });
 }
 
 function submitServer() {
@@ -1779,7 +1825,7 @@ function openPdfModal() {
                     dbContainer.className = 'pdf-db-tree';
 
                     let selectAllHtml = `<label class="checkbox-container" style="margin-bottom:8px;"><input type="checkbox" onchange="togglePdfDbCheckboxes(this, '${card.id}')"> <strong style="font-size:12px; color:var(--primary);">Select All Databases</strong></label>`;
-                    let dbListHtml = availableDBs.map(db => `<label class="checkbox-container" style="margin-bottom:4px; font-size:12px;"><input type="checkbox" value="${db}" class="pdf-db-cb-${card.id}" onchange="checkPdfDbWarning('${card.id}')"> ${db}</label>`).join('');
+                    let dbListHtml = availableDBs.map(db => `<label class="checkbox-container" style="margin-bottom:4px; font-size:12px;"><input type="checkbox" value="${esc(db)}" class="pdf-db-cb-${card.id}" onchange="checkPdfDbWarning('${card.id}')"> ${esc(db)}</label>`).join('');
 
                     dbContainer.innerHTML = selectAllHtml + dbListHtml;
                     label.appendChild(dbContainer);
@@ -1913,7 +1959,7 @@ async function generatePDF() {
         if (titleText.includes("Ghost Tables") && typeof ghostDataStore !== 'undefined') {
             doc.text(titleText, 14, finalY);
             const bodyData = ghostDataStore.map(ts => [
-                ts.database, `${ts.schema}.${ts.table}`, ts.status,
+                ts.database, `${esc(ts.schema)}.${esc(ts.table)}`, ts.status,
                 ts.rows.toLocaleString(), ts.last_update,
                 (ts.last_scan === 'Never' && ts.last_seek === 'Never') ? 'Never' : `Scan: ${ts.last_scan} | Seek: ${ts.last_seek}`
             ]);
@@ -2234,7 +2280,7 @@ function fetchMetrics() {
             if(data.brute_force && data.brute_force.length > 0) {
                 bfContainer.style.display = 'block';
                 data.brute_force.forEach(err => {
-                    bfTbody.innerHTML += `<tr><td><strong>${err.log_date}</strong></td><td><span class="badge badge-neutral">${err.process}</span></td><td><span class="error-code">${err.message}</span></td></tr>`;
+                    bfTbody.innerHTML += `<tr><td><strong>${esc(err.log_date)}</strong></td><td><span class="badge badge-neutral">${esc(err.process)}</span></td><td><span class="error-code">${esc(err.message)}</span></td></tr>`;
                 });
             }
 
@@ -2243,7 +2289,7 @@ function fetchMetrics() {
             if(data.error_logs && data.error_logs.length > 0) {
                 errContainer.style.display = 'block';
                 data.error_logs.forEach(err => {
-                    errTbody.innerHTML += `<tr><td><strong>${err.log_date}</strong></td><td><span class="badge badge-neutral">${err.process}</span></td><td><span class="error-code">${err.message}</span></td></tr>`;
+                    errTbody.innerHTML += `<tr><td><strong>${esc(err.log_date)}</strong></td><td><span class="badge badge-neutral">${esc(err.process)}</span></td><td><span class="error-code">${esc(err.message)}</span></td></tr>`;
                 });
             }
 
@@ -2258,7 +2304,7 @@ function fetchMetrics() {
             if (data.wait_stats && data.wait_stats.length > 0) {
                 data.wait_stats.forEach(w => {
                     let pctBadge = w.percentage > 40 ? `<span class="badge badge-danger">${w.percentage}%</span>` : `<span class="badge badge-neutral">${w.percentage}%</span>`;
-                    waitTbody.innerHTML += `<tr><td><strong>${w.wait_type}</strong></td><td class="text-right">${w.wait_time_sec.toLocaleString()}</td><td class="text-right">${pctBadge}</td></tr>`;
+                    waitTbody.innerHTML += `<tr><td><strong>${esc(w.wait_type)}</strong></td><td class="text-right">${w.wait_time_sec.toLocaleString()}</td><td class="text-right">${pctBadge}</td></tr>`;
                 });
             } else {
                 waitTbody.innerHTML = `<tr><td colspan='3' class="text-center" style="color: #10b981; font-weight:bold;">No significant wait bottlenecks detected.</td></tr>`;
@@ -2270,7 +2316,7 @@ function fetchMetrics() {
                 ramContainer.style.display = 'block';
                 data.ram_usage.forEach(r => {
                     let rBadge = r.mb_used > 5000 ? `<span class="badge badge-danger">${r.mb_used.toLocaleString()} MB</span>` : `<span class="badge badge-neutral">${r.mb_used.toLocaleString()} MB</span>`;
-                    ramTbody.innerHTML += `<tr><td><strong>${r.database}</strong></td><td class="text-right">${rBadge}</td></tr>`;
+                    ramTbody.innerHTML += `<tr><td><strong>${esc(r.database)}</strong></td><td class="text-right">${rBadge}</td></tr>`;
                 });
             }
 
@@ -2280,7 +2326,7 @@ function fetchMetrics() {
                 clerksContainer.style.display = 'block';
                 data.memory_clerks.forEach(c => {
                     let cBadge = c.allocated_mb > 5000 ? `<span class="badge badge-danger">${c.allocated_mb.toLocaleString()} MB</span>` : `<span class="badge badge-neutral">${c.allocated_mb.toLocaleString()} MB</span>`;
-                    clerksTbody.innerHTML += `<tr><td><strong>${c.clerk_name}</strong></td><td class="text-right">${cBadge}</td></tr>`;
+                    clerksTbody.innerHTML += `<tr><td><strong>${esc(c.clerk_name)}</strong></td><td class="text-right">${cBadge}</td></tr>`;
                 });
             }
 
@@ -2307,7 +2353,7 @@ function fetchMetrics() {
                 data.io_latency.forEach(io => {
                     let rBadge = io.read_ms > 50 ? `<span class="badge badge-danger">${io.read_ms} ms</span>` : (io.read_ms > 20 ? `<span class="badge badge-warning">${io.read_ms} ms</span>` : `<span class="badge badge-success">${io.read_ms} ms</span>`);
                     let wBadge = io.write_ms > 20 ? `<span class="badge badge-danger">${io.write_ms} ms</span>` : `<span class="badge badge-success">${io.write_ms} ms</span>`;
-                    ioTbody.innerHTML += `<tr><td><strong>${io.database}</strong></td><td class="text-center">${io.drive}</td><td class="text-right">${rBadge}</td><td class="text-right">${wBadge}</td></tr>`;
+                    ioTbody.innerHTML += `<tr><td><strong>${esc(io.database)}</strong></td><td class="text-center">${esc(io.drive)}</td><td class="text-right">${rBadge}</td><td class="text-right">${wBadge}</td></tr>`;
                 });
             }
 
@@ -2317,7 +2363,7 @@ function fetchMetrics() {
                 rjContainer.style.display = 'block';
                 data.running_jobs.forEach(job => {
                     let minBadge = job.minutes_running > 60 ? `<span class="badge badge-warning">${job.minutes_running} mins</span>` : `<span class="badge badge-success">${job.minutes_running} mins</span>`;
-                    rjTbody.innerHTML += `<tr><td><strong>${job.job_name}</strong></td><td>${job.start_time}</td><td class="text-right">${minBadge}</td></tr>`;
+                    rjTbody.innerHTML += `<tr><td><strong>${esc(job.job_name)}</strong></td><td>${job.start_time}</td><td class="text-right">${minBadge}</td></tr>`;
                 });
             }
 
@@ -2327,7 +2373,7 @@ function fetchMetrics() {
                 connContainer.style.display = 'block';
                 data.active_connections.slice(0, 10).forEach(c => {
                     let countBadge = c.count > 300 ? `<span class="badge badge-danger">${c.count}</span>` : `<span class="badge badge-neutral" style="background:#ccfbf1; color:#0f766e;">${c.count}</span>`;
-                    connTbody.innerHTML += `<tr><td><strong>${c.database}</strong></td><td>${c.login}</td><td class="text-right">${countBadge}</td></tr>`;
+                    connTbody.innerHTML += `<tr><td><strong>${esc(c.database)}</strong></td><td>${esc(c.login)}</td><td class="text-right">${countBadge}</td></tr>`;
                 });
             }
 
@@ -2364,7 +2410,7 @@ function fetchMetrics() {
                     let totalBadge = v.total > 1000 ? `<span class="badge badge-danger">${v.total}</span>` : `<span class="badge badge-neutral">${v.total}</span>`;
                     let activeBadge = v.active > 0 ? `<span style="font-weight:bold; color:#1d4ed8;">${v.active}</span>` : `<span style="color:#64748b;">${v.active}</span>`;
                     vlfTbody.innerHTML += `<tr>
-                        <td><strong>${v.database}</strong></td>
+                        <td><strong>${esc(v.database)}</strong></td>
                         <td class="text-right">${totalBadge}</td>
                         <td class="text-right">${activeBadge}</td>
                     </tr>`;
@@ -2377,7 +2423,7 @@ function fetchMetrics() {
                 corrContainer.style.display = 'block';
                 data.suspect_pages.forEach(p => {
                     let errDesc = p.event_type === 1 ? 'Hardware Error (823/824)' : (p.event_type === 2 ? 'Bad Checksum' : 'Torn Page');
-                    corrTbody.innerHTML += `<tr><td><strong>${p.db_name}</strong></td><td>File: ${p.file_id}</td><td>Page: ${p.page_id}</td><td><span class="badge badge-danger">${errDesc}</span></td></tr>`;
+                    corrTbody.innerHTML += `<tr><td><strong>${esc(p.db_name)}</strong></td><td>File: ${p.file_id}</td><td>Page: ${p.page_id}</td><td><span class="badge badge-danger">${errDesc}</span></td></tr>`;
                 });
             }
 
@@ -2387,7 +2433,7 @@ function fetchMetrics() {
                 miContainer.style.display = 'block';
                 data.missing_indexes.forEach(mi => {
                     let impactBadge = `<span class="badge badge-success">+${mi.impact}%</span>`;
-                    miTbody.innerHTML += `<tr><td><strong>${mi.database}</strong></td><td>${mi.table}</td><td class="text-center">${impactBadge}</td><td><span class="sql-code" style="background:#064e3b; border-color:#022c22; color:#ecfdf5;">${mi.script}</span></td></tr>`;
+                    miTbody.innerHTML += `<tr><td><strong>${esc(mi.database)}</strong></td><td>${esc(mi.table)}</td><td class="text-center">${impactBadge}</td><td><span class="sql-code" style="background:#064e3b; border-color:#022c22; color:#ecfdf5;">${esc(mi.script)}</span></td></tr>`;
                 });
             }
 
@@ -2396,7 +2442,7 @@ function fetchMetrics() {
             if (data.sysadmins && data.sysadmins.length > 0) {
                 data.sysadmins.forEach(sa => {
                     const statusBadge = sa.is_disabled ? '<span class="badge badge-neutral">Disabled</span>' : '<span class="badge badge-success">Active</span>';
-                    sysadminBody.innerHTML += `<tr><td><strong>${sa.login_name}</strong></td><td><span class="badge badge-indigo">${sa.login_type}</span></td><td class="text-center">${statusBadge}</td></tr>`;
+                    sysadminBody.innerHTML += `<tr><td><strong>${esc(sa.login_name)}</strong></td><td><span class="badge badge-indigo">${esc(sa.login_type)}</span></td><td class="text-center">${statusBadge}</td></tr>`;
                 });
             } else {
                 sysadminBody.innerHTML = `<tr><td colspan='3' class="text-center" style="color: #64748b;">No active sysadmins found.</td></tr>`;
@@ -2406,7 +2452,7 @@ function fetchMetrics() {
             restoreBody.innerHTML = "";
             if (data.recent_restores && data.recent_restores.length > 0) {
                 data.recent_restores.forEach(rr => {
-                    restoreBody.innerHTML += `<tr><td><strong>${rr.database}</strong></td><td>${rr.restored_by}</td><td class="text-right">${rr.restore_date}</td></tr>`;
+                    restoreBody.innerHTML += `<tr><td><strong>${esc(rr.database)}</strong></td><td>${esc(rr.restored_by)}</td><td class="text-right">${esc(rr.restore_date)}</td></tr>`;
                 });
             } else {
                 restoreBody.innerHTML = `<tr><td colspan='3' class="text-center" style="color: #64748b;">No databases restored in the last 7 days.</td></tr>`;
@@ -2417,7 +2463,7 @@ function fetchMetrics() {
             if (data.long_queries && data.long_queries.length > 0) {
                 lqContainer.style.display = 'block';
                 data.long_queries.forEach(q => {
-                    lqTbody.innerHTML += `<tr><td><strong>${q.session_id}</strong></td><td>${q.database}</td><td class="text-right"><span class="badge badge-danger">${q.seconds.toLocaleString()}s</span></td><td><span class="sql-code">${q.query_text}</span></td></tr>`;
+                    lqTbody.innerHTML += `<tr><td><strong>${q.session_id}</strong></td><td>${esc(q.database)}</td><td class="text-right"><span class="badge badge-danger">${q.seconds.toLocaleString()}s</span></td><td><span class="sql-code">${esc(q.query_text)}</span></td></tr>`;
                 });
             }
 
@@ -2426,7 +2472,7 @@ function fetchMetrics() {
             if (data.failed_jobs && data.failed_jobs.length > 0) {
                 fjContainer.style.display = 'block';
                 data.failed_jobs.forEach(job => {
-                    fjTbody.innerHTML += `<tr><td><strong>${job.job_name}</strong></td><td>${job.fail_date}</td><td><span class="error-code">${job.error_message}</span></td></tr>`;
+                    fjTbody.innerHTML += `<tr><td><strong>${esc(job.job_name)}</strong></td><td>${esc(job.fail_date)}</td><td><span class="error-code">${esc(job.error_message)}</span></td></tr>`;
                 });
             }
 
@@ -2438,7 +2484,7 @@ function fetchMetrics() {
                     let stateBadge = ag.state === 'HEALTHY' || ag.state === 'SYNCHRONIZED' || ag.state === 'SYNCHRONIZING' ? `<span class="badge badge-success">${ag.state}</span>` : `<span class="badge badge-danger">${ag.state}</span>`;
                     let logBadge = ag.log_queue_mb > 100 ? `<span class="badge badge-danger">${ag.log_queue_mb} MB</span>` : `<span style="color: #10b981; font-weight: bold;">${ag.log_queue_mb} MB</span>`;
                     let redoBadge = ag.redo_queue_mb > 100 ? `<span class="badge badge-danger">${ag.redo_queue_mb} MB</span>` : `<span style="color: #10b981; font-weight: bold;">${ag.redo_queue_mb} MB</span>`;
-                    agTbody.innerHTML += `<tr><td><strong>${ag.database}</strong></td><td>${ag.secondary}</td><td class="text-center">${stateBadge}</td><td class="text-right">${logBadge}</td><td class="text-right">${redoBadge}</td></tr>`;
+                    agTbody.innerHTML += `<tr><td><strong>${esc(ag.database)}</strong></td><td>${esc(ag.secondary)}</td><td class="text-center">${stateBadge}</td><td class="text-right">${logBadge}</td><td class="text-right">${redoBadge}</td></tr>`;
                 });
             }
 
@@ -2449,16 +2495,16 @@ function fetchMetrics() {
                 data.db_purge_stats.forEach(db => {
                     let actionBadge = '';
                     if (db.action_plan.includes('SAFE TO RENAME/DETACH')) {
-                        actionBadge = `<span class="badge badge-success">${db.action_plan}</span>`;
+                        actionBadge = `<span class="badge badge-success">${esc(db.action_plan)}</span>`;
                     } else {
-                        actionBadge = `<span class="badge badge-warning">${db.action_plan}</span>`;
+                        actionBadge = `<span class="badge badge-warning">${esc(db.action_plan)}</span>`;
                     }
 
-                    let readHtml = db.last_read === 'Never' ? '<span class="badge badge-danger">Never</span>' : db.last_read;
-                    let writeHtml = db.last_write === 'Never' ? '<span class="badge badge-danger">Never</span>' : db.last_write;
+                    let readHtml = db.last_read === 'Never' ? '<span class="badge badge-danger">Never</span>' : esc(db.last_read);
+                    let writeHtml = db.last_write === 'Never' ? '<span class="badge badge-danger">Never</span>' : esc(db.last_write);
 
                     dbpTbody.innerHTML += `<tr>
-                        <td><strong>${db.database}</strong></td>
+                        <td><strong>${esc(db.database)}</strong></td>
                         <td class="text-right">${readHtml}</td>
                         <td class="text-right">${writeHtml}</td>
                         <td>${actionBadge}</td>
@@ -2482,7 +2528,7 @@ function fetchMetrics() {
             driveTbody.innerHTML = "";
             data.drives.forEach(drive => {
                 let driveBadge = drive.free_percent < 10.0 ? `<span class="badge badge-danger">${drive.free_percent}%</span>` : `<span class="badge badge-success">${drive.free_percent}%</span>`;
-                driveTbody.innerHTML += `<tr><td><strong>${drive.letter}</strong></td><td class="text-right">${drive.free_gb.toLocaleString(undefined, {minimumFractionDigits: 2})} GB</td><td class="text-right">${drive.total_gb.toLocaleString(undefined, {minimumFractionDigits: 2})} GB</td><td class="text-right">${driveBadge}</td></tr>`;
+                driveTbody.innerHTML += `<tr><td><strong>${esc(drive.letter)}</strong></td><td class="text-right">${drive.free_gb.toLocaleString(undefined, {minimumFractionDigits: 2})} GB</td><td class="text-right">${drive.total_gb.toLocaleString(undefined, {minimumFractionDigits: 2})} GB</td><td class="text-right">${driveBadge}</td></tr>`;
             });
 
             const dbTbody = document.getElementById('dbTableBody');
@@ -2500,7 +2546,7 @@ function fetchMetrics() {
 
                 let logBarHtml = `<div class="progress-bar-container"><div class="progress-bar-fill" style="background: ${barColor}; width: ${logPct}%;"></div><div class="progress-bar-text" style="color: ${textColor};">${logPct}%</div></div>`;
 
-                dbTbody.innerHTML += `<tr><td><strong>${db.name}</strong></td><td class="text-center">${statusBadge}</td><td class="text-right">${db.size_mb.toLocaleString(undefined, {minimumFractionDigits: 2})} MB</td><td class="text-center">${backupBadge}</td><td class="text-center">${autoShrinkBadge}</td><td class="text-center">${logBarHtml}</td><td class="text-center">${logWaitBadge}</td></tr>`;
+                dbTbody.innerHTML += `<tr><td><strong>${esc(db.name)}</strong></td><td class="text-center">${statusBadge}</td><td class="text-right">${db.size_mb.toLocaleString(undefined, {minimumFractionDigits: 2})} MB</td><td class="text-center">${backupBadge}</td><td class="text-center">${autoShrinkBadge}</td><td class="text-center">${logBarHtml}</td><td class="text-center">${logWaitBadge}</td></tr>`;
             });
 
             const dbIndexSelect = document.getElementById('dbIndexSelect');
@@ -2512,8 +2558,8 @@ function fetchMetrics() {
 
             const sortedDatabases = data.databases.sort((a, b) => a.name.localeCompare(b.name));
             sortedDatabases.forEach(db => {
-                dbIndexSelect.innerHTML += `<label class="checkbox-container" style="margin-bottom:2px; padding:5px 10px; border:none; background:transparent;"><input type="checkbox" value="${db.name}" class="idx-db-cb" onchange="handleIndexDbSelection()"> <span style="font-size:13px;">${db.name}</span></label>`;
-                dbSecuritySelect.innerHTML += `<label class="checkbox-container" style="margin-bottom:2px; padding:5px 10px; border:none; background:transparent;"><input type="checkbox" value="${db.name}" class="sec-db-cb" onchange="checkSecurityDB()"> <span style="font-size:13px;">${db.name}</span></label>`;
+                dbIndexSelect.innerHTML += `<label class="checkbox-container" style="margin-bottom:2px; padding:5px 10px; border:none; background:transparent;"><input type="checkbox" value="${esc(db.name)}" class="idx-db-cb" onchange="handleIndexDbSelection()"> <span style="font-size:13px;">${esc(db.name)}</span></label>`;
+                dbSecuritySelect.innerHTML += `<label class="checkbox-container" style="margin-bottom:2px; padding:5px 10px; border:none; background:transparent;"><input type="checkbox" value="${esc(db.name)}" class="sec-db-cb" onchange="checkSecurityDB()"> <span style="font-size:13px;">${esc(db.name)}</span></label>`;
             });
 
             setToolsEnabled(true);
@@ -2557,9 +2603,9 @@ function renderNextGhostChunk() {
         let rowsBadge = ts.rows > 1000000 ? `<span class="badge badge-danger">${ts.rows.toLocaleString()}</span>` : `<span class="badge badge-neutral">${ts.rows.toLocaleString()}</span>`;
 
         chunkHtml += `<tr>
-            <td><strong>${ts.database}</strong></td>
-            <td>${ts.schema}.${ts.table}</td>
-            <td class="text-center"><span class="badge ${badgeClass}" style="font-size:10px; white-space:normal;">${ts.status}</span></td>
+            <td><strong>${esc(ts.database)}</strong></td>
+            <td>${esc(ts.schema)}.${esc(ts.table)}</td>
+            <td class="text-center"><span class="badge ${badgeClass}" style="font-size:10px; white-space:normal;">${esc(ts.status)}</span></td>
             <td class="text-right">${rowsBadge}</td>
             <td class="text-right">${updateHtml}</td>
             <td class="text-right">${readHtml}</td>
@@ -2736,7 +2782,7 @@ async function fetchIndexes() {
         const indexName = idx.index || 'Unknown';
 
         let fragBadge = frag > 30 ? `<span class="badge badge-danger">${frag}%</span>` : `<span class="badge badge-warning">${frag}%</span>`;
-        tr.innerHTML = `<td><strong>${tableName}</strong></td><td>${indexName}</td><td class="text-right">${fragBadge}</td><td class="text-right">${pgs.toLocaleString()}</td>`;
+        tr.innerHTML = `<td><strong>${esc(tableName)}</strong></td><td>${esc(indexName)}</td><td class="text-right">${fragBadge}</td><td class="text-right">${pgs.toLocaleString()}</td>`;
         tbody.appendChild(tr);
     });
 }
@@ -2783,14 +2829,14 @@ async function fetchSecurity() {
     if (allOrphaned.length === 0) {
         oTbody.innerHTML = "<tr><td colspan='3' class='text-center' style='padding: 15px; color: #10b981; font-weight: bold;'>✅ No orphaned users found. Access is secure!</td></tr>";
     } else {
-        allOrphaned.forEach(u => oTbody.innerHTML += `<tr><td><strong>${u.db}</strong></td><td><strong>${u.user}</strong> <span class="badge badge-danger">ORPHANED</span></td><td>${u.type}</td></tr>`);
+        allOrphaned.forEach(u => oTbody.innerHTML += `<tr><td><strong>${esc(u.db)}</strong></td><td><strong>${esc(u.user)}</strong> <span class="badge badge-danger">ORPHANED</span></td><td>${esc(u.type)}</td></tr>`);
     }
 
     owTbody.innerHTML = "";
     if (allOwners.length === 0) {
         owTbody.innerHTML = "<tr><td colspan='3' class='text-center' style='padding: 15px; color: #64748b;'>No additional db_owners found.</td></tr>";
     } else {
-        allOwners.forEach(u => owTbody.innerHTML += `<tr><td><strong>${u.db}</strong></td><td><strong>${u.user}</strong></td><td><span class="badge badge-indigo">${u.type}</span></td></tr>`);
+        allOwners.forEach(u => owTbody.innerHTML += `<tr><td><strong>${esc(u.db)}</strong></td><td><strong>${esc(u.user)}</strong></td><td><span class="badge badge-indigo">${esc(u.type)}</span></td></tr>`);
     }
 }
 
@@ -2815,7 +2861,7 @@ function transformServerDropdown() {
 
     const trigger = document.createElement('div');
     trigger.className = 'custom-select-trigger';
-    trigger.innerHTML = `<span class="server-icon">🖥️</span> <span class="selected-text">${select.options[select.selectedIndex]?.text || '-- Select a Server --'}</span> <span class="chevron-icon">▼</span>`;
+    trigger.innerHTML = `<span class="server-icon">🖥️</span> <span class="selected-text">${esc(select.options[select.selectedIndex]?.text || '-- Select a Server --')}</span> <span class="chevron-icon">▼</span>`;
 
     const list = document.createElement('div');
     list.className = 'custom-select-list';
@@ -3330,6 +3376,10 @@ html[data-theme="dark"] [style*="background:#ccfbf1"]{background:var(--accent-so
     "System is entirely healthy (PostgreSQL read-only checks)":"系统健康（PostgreSQL 只读检查）",
     "System is entirely healthy (Oracle read-only checks)":"系统健康（Oracle 只读检查）",
     "Toggle light / dark theme":"切换浅色 / 深色主题", "Show password":"显示密码",
+    "Test Connection":"测试连接", "Testing...":"测试中...", "Connection OK":"连接成功",
+    "Connection failed":"连接失败", "Host and username are required.":"主机和用户名必填。",
+    "Password is required to test a new server":"测试新服务器必须填写密码。",
+    "Too many connection tests. Wait a moment.":"连接测试过于频繁，请稍后重试。",
     "Show/hide password":"显示/隐藏密码", "Logout":"退出登录",
     "Force refresh specific caches across ALL active servers":"强制刷新所有启用服务器的指定缓存",
     "Export custom report to PDF":"导出自定义报告为 PDF",

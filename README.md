@@ -100,8 +100,9 @@ The dashboard UI is displayed in **Simplified Chinese** while all existing funct
 
 ### 📄 License & Usage
 
-* **Non-Commercial Use Only:** This project is strictly for personal, educational, and non-commercial use. You may not use this application or its source code for any business, commercial, or monetized purposes.
-* **Forks & Attribution:** You are welcome to fork, modify, and experiment with this code for your own personal projects! However, if you share your forked version, **you must provide proper citation** to the original author (Amos) and include a direct link back to this repository.
+This project is licensed under the [MIT License](LICENSE).
+
+* **Forks & Attribution:** You are welcome to fork, modify, and experiment with this code for your own projects. If you share a fork, please keep the LICENSE file and provide proper attribution to the original author (Amos) with a link back to this repository.
 
 ---
 
