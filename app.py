@@ -587,6 +587,10 @@ def edit_server():
         if MUTATION_WORDS.search(new_alias) or MUTATION_WORDS.search(str(data.get('host', ''))) or MUTATION_WORDS.search(str(data.get('user', ''))):
             return jsonify({'error': 'Invalid characters in server fields'}), 400
 
+        platform = str(data.get('type', server.type or 'sqlserver')).strip().lower()
+        if platform not in ALLOWED_PLATFORMS:
+            return jsonify({'error': 'Unsupported platform'}), 400
+
         if original_alias in target_engines:
             del target_engines[original_alias]
 
@@ -594,6 +598,7 @@ def edit_server():
         server.host = str(data.get('host', server.host))
         server.port = str(data.get('port', server.port))
         server.user = str(data.get('user', server.user))
+        server.type = platform
         server.is_disabled = data.get('is_disabled', server.is_disabled)
         if data.get('password') and str(data.get('password')).strip():
             server.password = encrypt_password(str(data['password']))
