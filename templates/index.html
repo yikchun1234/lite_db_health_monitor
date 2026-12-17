@@ -383,7 +383,21 @@
 <div class="login-wrapper">
     <div class="login-card">
         <button class="info-btn-login" onclick="openAboutModal()" title="About this portal">i</button>
-        <div style="font-size: 50px; margin-bottom: 10px;">🛡️</div>
+        <div class="login-visual" style="margin-bottom: 14px; color: var(--accent);">
+            <svg width="64" height="64" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+                <defs>
+                    <linearGradient id="dbHeartbeatGradient" x1="12" y1="7" x2="52" y2="55" gradientUnits="userSpaceOnUse">
+                        <stop stop-color="#38bdf8"/>
+                        <stop offset="1" stop-color="#6366f1"/>
+                    </linearGradient>
+                </defs>
+                <ellipse cx="32" cy="14" rx="20" ry="7" stroke="url(#dbHeartbeatGradient)" stroke-width="2.5"/>
+                <path d="M12 14V48C12 52 21 55 32 55C43 55 52 52 52 48V14" stroke="url(#dbHeartbeatGradient)" stroke-width="2.5" stroke-linecap="round"/>
+                <path d="M12 27C12 31 21 34 32 34C43 34 52 31 52 27" stroke="url(#dbHeartbeatGradient)" stroke-width="2" opacity="0.75"/>
+                <path d="M12 39C12 43 21 46 32 46C43 46 52 43 52 39" stroke="url(#dbHeartbeatGradient)" stroke-width="2" opacity="0.55"/>
+                <path d="M17 31H25L29 23L36 40L40 31H47" stroke="#ef4444" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+        </div>
         <h2>Secure Access</h2>
         <p>Please log in to manage your database servers.</p>
         <div class="form-group">
@@ -3376,7 +3390,7 @@ html[data-theme="dark"] [style*="background:#ccfbf1"]{background:var(--accent-so
     "System is entirely healthy (PostgreSQL read-only checks)":"系统健康（PostgreSQL 只读检查）",
     "System is entirely healthy (Oracle read-only checks)":"系统健康（Oracle 只读检查）",
     "Toggle light / dark theme":"切换浅色 / 深色主题", "Show password":"显示密码",
-    "Test Connection":"测试连接", "Testing...":"测试中...", "Connection OK":"连接成功",
+    "Test Connection":"测试连接", "Switch to English":"切换到英文", "Testing...":"测试中...", "Connection OK":"连接成功",
     "Connection failed":"连接失败", "Host and username are required.":"主机和用户名必填。",
     "Password is required to test a new server":"测试新服务器必须填写密码。",
     "Too many connection tests. Wait a moment.":"连接测试过于频繁，请稍后重试。",
@@ -3398,7 +3412,14 @@ html[data-theme="dark"] [style*="background:#ccfbf1"]{background:var(--accent-so
     [/Displaying (\d+) \/ (\d+) tables/g, '显示 $1 / $2 张表'],
     [/Last scan: (.+)/g, '上次扫描：$1']
   ];
+  const ORIGINAL_TEXT = new WeakMap();
+  const ORIGINAL_ATTRS = new WeakMap();
+  let lang = 'zh';
+  let restoring = false;
+  try { lang = localStorage.getItem('dbm-lang') === 'en' ? 'en' : 'zh'; } catch(e) {}
+
   function zhText(value){
+    if (lang !== 'zh') return value;
     if (value === null || value === undefined) return value;
     const raw = String(value);
     const key = raw.trim();
@@ -3419,32 +3440,72 @@ html[data-theme="dark"] [style*="background:#ccfbf1"]{background:var(--accent-so
       const raw = String(node.nodeValue || '');
       const key = raw.trim();
       if (!key) return;
+      if (!ORIGINAL_TEXT.has(node)) ORIGINAL_TEXT.set(node, raw);
       const tr = zhText(key);
       if (tr !== key && raw.indexOf(key) >= 0) node.nodeValue = raw.replace(key, tr);
       return;
     }
     if (node.nodeType !== 1) return;
     if (/^(SCRIPT|STYLE)$/.test(node.tagName)) return;
+    if (!ORIGINAL_ATTRS.has(node)) ORIGINAL_ATTRS.set(node, {});
+    const stored = ORIGINAL_ATTRS.get(node);
     ['title','placeholder','aria-label','alt'].forEach(function(attr){
       const v = node.getAttribute(attr);
       if (v === null) return;
+      if (!(attr in stored)) stored[attr] = v;
       const tr = zhText(v);
       if (tr !== v) node.setAttribute(attr, tr);
     });
     Array.prototype.forEach.call(node.childNodes, walkTranslate);
   }
-  function applyZh(root){
-    if (!root) return;
-    walkTranslate(root.nodeType === 9 ? root.documentElement : root);
+  function walkRestore(node){
+    if (!node) return;
+    if (node.nodeType === 3) {
+      if (isCodeNode(node)) return;
+      if (ORIGINAL_TEXT.has(node)) node.nodeValue = ORIGINAL_TEXT.get(node);
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    if (/^(SCRIPT|STYLE)$/.test(node.tagName)) return;
+    const stored = ORIGINAL_ATTRS.get(node);
+    if (stored) {
+      Object.keys(stored).forEach(function(attr){ node.setAttribute(attr, stored[attr]); });
+    }
+    Array.prototype.forEach.call(node.childNodes, walkRestore);
   }
-  applyZh(document);
+  function applyLang(){
+    restoring = true;
+    if (lang === 'zh') walkTranslate(document.documentElement);
+    else walkRestore(document.documentElement);
+    restoring = false;
+    paintLangButton();
+  }
+  function paintLangButton(){
+    const btn = document.getElementById('langToggle');
+    if (!btn) return;
+    btn.textContent = lang === 'zh' ? 'EN' : '中文';
+    btn.title = lang === 'zh' ? 'Switch to English' : '切换到中文';
+    btn.setAttribute('aria-label', btn.title);
+  }
+  const langBtn = document.createElement('button');
+  langBtn.type = 'button';
+  langBtn.id = 'langToggle';
+  langBtn.style.cssText = 'position:fixed;left:18px;bottom:18px;z-index:2147483000;width:46px;height:32px;border-radius:999px;border:1px solid var(--line);background:var(--surface);color:var(--text);font:600 11px/1 space-grotesk,system-ui,sans-serif;letter-spacing:.04em;cursor:pointer;box-shadow:var(--shadow);';
+  langBtn.addEventListener('click', function(){
+    lang = lang === 'zh' ? 'en' : 'zh';
+    try { localStorage.setItem('dbm-lang', lang); } catch(e) {}
+    applyLang();
+  });
+  document.body.appendChild(langBtn);
+  applyLang();
   if (typeof MutationObserver !== 'undefined') {
     new MutationObserver(function(mutations){
+      if (restoring || lang !== 'zh') return;
       mutations.forEach(function(m){
         if (m.type === 'childList') {
-          Array.prototype.forEach.call(m.addedNodes, applyZh);
+          Array.prototype.forEach.call(m.addedNodes, walkTranslate);
         } else if (m.type === 'characterData') {
-          applyZh(m.target);
+          walkTranslate(m.target);
         }
       });
     }).observe(document.documentElement, {subtree:true, childList:true, characterData:true});
