@@ -78,11 +78,14 @@ Before running the application, ensure you have the following installed:
 ### 🗄️ Database Platforms
 
 - **Microsoft SQL Server** (default): full health checks as before.
-- **MySQL / MariaDB**: select `MySQL / MariaDB` in the **Add Server** dialog. Port defaults to `3306`.
-  - Requires `PyMySQL` (`pip install -r requirements.txt`).
-  - Use a **read-only** account with access to `information_schema` / `performance_schema`.
-  - MySQL does not expose SQL Server concepts such as AG sync, VLFs, TempDB contention, drives, or SQL Agent jobs; those cards are hidden automatically per-platform.
-  - “Dead table” and database detach checks use a rolling cutoff of **today minus 2 years**.
+- **MySQL**: port `3306`, uses `PyMySQL`.
+- **MariaDB**: port `3306`, reuses the MySQL-compatible adapter.
+- **PostgreSQL**: port `5432`, uses `psycopg[binary]`. Optional database field defaults to `postgres`.
+- **Oracle**: port `1521`, uses `oracledb` thin mode (no Instant Client required). Service name is required.
+
+  Use a **read-only** account. Platform-specific cards are hidden automatically when the platform cannot provide the metric (AG, VLF, TempDB, drives, SQL Agent jobs, etc.). “Dead table” checks use a rolling cutoff of **today minus 2 years**.
+
+The dashboard UI is displayed in **Simplified Chinese** while all existing functions, IDs, APIs, and themes are preserved.
 
 ### 🔒 Security Notes
 

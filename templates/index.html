@@ -1160,8 +1160,15 @@ function attemptLogin() {
             <label>Database Platform</label>
             <select id="newType" onchange="updatePlatformHints()" style="width:100%;">
                 <option value="sqlserver">Microsoft SQL Server</option>
-                <option value="mysql">MySQL / MariaDB</option>
+                <option value="mysql">MySQL</option>
+                <option value="mariadb">MariaDB</option>
+                <option value="postgresql">PostgreSQL</option>
+                <option value="oracle">Oracle</option>
             </select>
+        </div>
+        <div class="form-group" id="serviceNameGroup" style="display:none;">
+            <label id="serviceNameLabel">Service / Database</label>
+            <input type="text" id="newServiceName" placeholder="e.g. postgres">
         </div>
         <div class="form-group">
             <label>Server Alias (Display Name)</label>
@@ -1434,7 +1441,22 @@ function handleServerSelection() {
 function updatePlatformHints() {
     const type = document.getElementById('newType').value;
     const portInput = document.getElementById('newPort');
-    portInput.placeholder = type === 'mysql' ? 'e.g. 3306' : 'e.g. 1433';
+    const serviceGroup = document.getElementById('serviceNameGroup');
+    const serviceInput = document.getElementById('newServiceName');
+    const serviceLabel = document.getElementById('serviceNameLabel');
+    const presets = {
+        sqlserver: {port: 'e.g. 1433', show: false, label: 'Service / Database', placeholder: ''},
+        mysql: {port: 'e.g. 3306', show: false, label: 'Service / Database', placeholder: ''},
+        mariadb: {port: 'e.g. 3306', show: false, label: 'Service / Database', placeholder: ''},
+        postgresql: {port: 'e.g. 5432', show: true, label: 'Database (Default: postgres)', placeholder: 'e.g. postgres'},
+        oracle: {port: 'e.g. 1521', show: true, label: 'Service Name (Required)', placeholder: 'e.g. ORCL'}
+    };
+    const p = presets[type] || presets.sqlserver;
+    portInput.placeholder = p.port;
+    serviceGroup.style.display = p.show ? 'block' : 'none';
+    serviceLabel.textContent = p.label;
+    serviceInput.placeholder = p.placeholder;
+    if (!p.show) serviceInput.value = '';
 }
 
 function openAddServerModal(editMode = false) {
@@ -1447,6 +1469,7 @@ function openAddServerModal(editMode = false) {
 
     aliasInput.value = '';
     document.getElementById('newType').value = 'sqlserver';
+    document.getElementById('newServiceName').value = '';
     updatePlatformHints();
     document.getElementById('newHost').value = '';
     document.getElementById('newPort').value = '';
@@ -1469,6 +1492,7 @@ function openAddServerModal(editMode = false) {
         .then(data => {
             if(!data.error) {
                 if (data.type) document.getElementById('newType').value = data.type;
+                document.getElementById('newServiceName').value = data.service_name || '';
                 updatePlatformHints();
                 document.getElementById('newHost').value = data.host || '';
                 document.getElementById('newPort').value = data.port || '';
@@ -1505,7 +1529,10 @@ function submitServer() {
     btn.disabled = true;
 
     const type = document.getElementById('newType').value;
-    const serverData = { alias, host, port, type, user, password, is_disabled };
+    const service_name = document.getElementById('newServiceName').value.trim();
+    if (type === 'oracle' && !service_name) return showToast("Oracle service name is required.", "error");
+
+    const serverData = { alias, host, port, type, service_name, user, password, is_disabled };
     if (isEditingMode) {
         serverData.original_alias = currentEditAlias;
     }
@@ -3143,6 +3170,239 @@ html[data-theme="dark"] [style*="background:#ccfbf1"]{background:var(--accent-so
     });
     document.body.appendChild(btn);
   }catch(e){}
+})();
+</script>
+<script>
+// Simplified Chinese UI layer. Keeps every id/class/API contract unchanged.
+(function(){
+  const ZH = {
+    "Secure Access":"安全访问", "Please log in to manage your database servers.":"请登录以管理数据库服务器。",
+    "Admin Username":"管理员账号", "Password":"密码", "Secure Login":"安全登录",
+    "Designed and created by Amos":"设计与制作：Amos", "About this portal":"关于本门户",
+    "ℹ️ About this Portal":"关于本门户", "Function:":"功能：", "How to Use:":"使用方法：",
+    "Log in":"登录", "using your authorized Admin credentials.":"使用已授权的管理员账号。",
+    "Click the":"点击", "➕ (Add)":"➕（添加）", "button to securely register new SQL Servers. Passwords are encrypted in SQLite.":"按钮安全地注册新服务器。密码在 SQLite 中加密保存。",
+    "Select a server from the dropdown and click":"从下拉框选择服务器，然后点击",
+    "to view live metrics from the connection pool.":"查看连接池中的实时指标。",
+    "Use the specialized tools at the bottom to actively scan for":"使用底部专用工具主动扫描",
+    "Index Fragmentation (now utilizing Background Caching!)":"索引碎片（现已使用后台缓存！）",
+    "or validate":"或验证", "Post-Restore Security":"还原后安全检查",
+    "Database Admin Portal":"数据库管理门户", "📊 Database Admin Portal":"数据库管理门户",
+    "-- Select a Server --":"-- 选择服务器 --", "🔄 Update Global Cache":"更新全局缓存",
+    "📄 Export PDF":"导出 PDF", "🚪 Logout":"退出登录", "Connection Failed":"连接失败",
+    "Could not establish a connection to the SQL Server instance.":"无法连接到数据库实例。",
+    "🛠️ Common Troubleshooting Steps:":"常见排查步骤：", "Verify the":"确认",
+    "Server IP or Hostname":"服务器 IP 或主机名", "is typed correctly.":"输入正确。",
+    "Ensure the SQL Server instance is currently powered on and running.":"确认数据库实例已开机并正在运行。",
+    "Check if":"检查", "TCP/IP":"TCP/IP", "is enabled in SQL Server Configuration Manager.":"是否已在配置管理器中启用。",
+    "Verify your Firewall is not blocking port":"确认防火墙未阻止端口", "SQL Username":"数据库用户名",
+    "and":"和", "are correct.":"是否正确。", "Engine Version":"引擎版本", "Loading...":"加载中...",
+    "Server Uptime":"服务器运行时间", "⚠️ Critical Server Alerts":"严重服务器告警",
+    "🚨 Security Alert: Failed Login Attempts":"安全告警：登录失败尝试", "Log Date":"日志时间",
+    "Process":"进程", "Error Text":"错误内容", "⚠️ Critical SQL Engine Errors (Last 4 Hours)":"严重数据库引擎错误（最近 4 小时）",
+    "☠️ DATABASE CORRUPTION DETECTED":"检测到数据库损坏", "Database":"数据库", "File ID":"文件 ID",
+    "Page ID":"页 ID", "Error Type":"错误类型", "823/824 Hardware Read Error":"823/824 硬件读取错误",
+    "Bad Checksum":"校验和错误", "⚡ Server CPU & Top Wait Statistics":"CPU 与主要等待统计",
+    "SQL Server CPU Utilization:":"SQL Server CPU 使用率：", "Top Wait Type":"主要等待类型",
+    "Wait Type:":"等待类型：", "The specific bottleneck causing queries to slow down right now.":"当前导致查询变慢的具体瓶颈。",
+    "CXPACKET:":"CXPACKET：", "Parallelism (usually safe, but high numbers mean bad indexes).":"并行等待（通常安全，但数值高说明索引不佳）。",
+    "PAGEIOLATCH:":"PAGEIOLATCH：", "Disk drive is too slow to read data.":"磁盘读取速度过慢。",
+    "SOS_SCHEDULER_YIELD:":"SOS_SCHEDULER_YIELD：", "Total Wait (Sec)":"总等待（秒）",
+    "% of Total":"占总等待比例", "🧠 RAM Usage (Buffer Pool)":"内存使用（缓冲池）",
+    "RAM Used (MB)":"已用内存（MB）", "🧠 Memory Clerks (System RAM)":"内存分配器（系统内存）",
+    "Clerk Type":"分配器类型", "MEMORYCLERK_SQLBUFFERPOOL:":"MEMORYCLERK_SQLBUFFERPOOL：",
+    "Normal data cache.":"正常数据缓存。", "CACHESTORE_SQLCP:":"CACHESTORE_SQLCP：",
+    "Allocated (MB)":"已分配（MB）", "🗑️ Ad-Hoc Plan Cache Bloat":"临时执行计划缓存膨胀",
+    "Total Plans":"执行计划总数", "Total Size (MB)":"总大小（MB）", "Single-Use Plans":"一次性执行计划",
+    "Wasted RAM (MB)":"浪费内存（MB）", "DANGER:":"危险：",
+    "💽 Disk I/O Latency Warnings (Top 10 Slowest)":"磁盘 I/O 延迟警告（最慢前 10）",
+    "Drive":"盘符", "Read Latency (ms)":"读取延迟（毫秒）", "Ideal:":"理想：",
+    "Warning:":"警告：", "20-50ms":"20-50 毫秒", "Critical:":"严重：", "50ms":"50 毫秒",
+    "Write Latency (ms)":"写入延迟（毫秒）", "20ms for Log files.":"日志文件为 20 毫秒。",
+    "⏱️ Active Running SQL Agent Jobs":"正在运行的作业", "Job Name":"作业名称", "Started At":"开始时间",
+    "Duration (Minutes)":"持续时间（分钟）", "🔌 Active Connection Pool (Top 10)":"活动连接池（前 10）",
+    "Login Name":"登录名", "Active Connections":"活动连接数", "Connection Leaks:":"连接泄漏：",
+    "500) for a single app, developers likely forgot to run":"500）时，开发人员可能忘记调用",
+    "conn.Close()":"conn.Close()", "📈 Top 5 High-Impact Missing Indexes":"影响最大的 5 个缺失索引",
+    "Target Table":"目标表", "Impact":"影响", "Suggested Script":"建议脚本",
+    "Note: Always review before running in Production!":"注意：在生产环境执行前务必检查！",
+    "🛡️ Sysadmin Accounts (Server Admins)":"系统管理员账号", "Login Name:":"登录名：",
+    "Type":"类型", "Account Type:":"账号类型：", "SQL_LOGIN:":"SQL_LOGIN：",
+    "A basic password account created inside SQL Server.":"在数据库内创建的密码账号。",
+    "WINDOWS_LOGIN:":"WINDOWS_LOGIN：", "A specific user linked from Active Directory.":"来自 Active Directory 的指定用户。",
+    "WINDOWS_GROUP:":"WINDOWS_GROUP：", "Status":"状态", "Active:":"启用：",
+    "The account can currently log in.":"该账号当前可以登录。", "Disabled:":"已禁用：",
+    "🚨 Active Blocked, Long-Running, or Sleeping Queries":"阻塞、长时间运行或休眠查询",
+    "Session ID":"会话 ID", "Session ID (SPID):":"会话 ID（SPID）：", "KILL [Session ID]":"KILL [会话 ID]",
+    "Time (Secs)":"时间（秒）", "Query Text":"查询内容", "If it ends in":"如果结尾是",
+    "[TRUNCATED]":"[已截断]", "❌ Failed SQL Agent Jobs (Last 24 Hours)":"失败的作业（最近 24 小时）",
+    "Failed At":"失败时间", "Error Message":"错误信息", "Pro Tip:":"提示：",
+    "🔄 Availability Group Sync Health":"可用性组同步状态", "Secondary Server":"辅助服务器",
+    "State":"状态", "HEALTHY / SYNCHRONIZED:":"健康 / 已同步：", "Perfect.":"正常。",
+    "NOT_SYNCHRONIZING:":"未同步：", "Log Send (MB)":"日志发送（MB）", "Log Send Queue:":"日志发送队列：",
+    "If this is high, your":"如果该值很高，说明", "Network connection":"网络连接",
+    "Redo Queue (MB)":"重做队列（MB）", "Redo Queue:":"重做队列：",
+    "If this is high, your Secondary server's":"如果该值很高，说明辅助服务器的",
+    "Disk or CPU":"磁盘或 CPU", "🪵 Virtual Log Files (VLFs) Fragmentation":"虚拟日志文件（VLF）碎片",
+    "High VLF counts cripple database recovery times and log backup performance.":"VLF 数量过高会严重影响恢复时间和日志备份性能。",
+    "Database Name":"数据库名称", "Total VLFs":"VLF 总数", "WARNING:":"警告：",
+    "If this number is over 1000, your transaction log is heavily fragmented.":"如果该数超过 1000，事务日志碎片严重。",
+    "Fix:":"修复：", "Active VLFs":"活动 VLF", "🔥 TempDB Health & Configuration":"TempDB 健康与配置",
+    "Object Allocation & Contention":"对象分配与争用", "User Objects (MB)":"用户对象（MB）",
+    "Internal Objects (MB)":"内部对象（MB）", "Version Store (MB)":"版本存储（MB）",
+    "Free Space (MB)":"可用空间（MB）", "Active Contention":"活动争用",
+    "PAGELATCH Contention:":"PAGELATCH 争用：", "Physical Data Files Balance":"物理数据文件平衡",
+    "Logical File Name":"逻辑文件名", "BEST PRACTICE:":"最佳实践：", "Used Size (MB)":"已用大小（MB）",
+    "Free Size (MB)":"可用大小（MB）", "🗑️ Database Detach Planner":"数据库分离计划",
+    "Last Read":"最后读取", "Last Write":"最后写入", "Action Plan":"操作建议",
+    "SAFE TO RENAME/DETACH:":"可安全重命名/分离：",
+    "Suggest to rename or detach and monitor for 1-2 weeks before permanent removal.":"建议先重命名或分离并观察 1-2 周，再永久删除。",
+    "ACTIVE: DB has activity:":"活动中：数据库仍有活动：", "👻 Ghost Table Hunter (Top 300)":"幽灵表侦测（前 300）",
+    "Storage Cleanup Tool":"存储清理工具", "🔄 Update Cache":"更新缓存", "Schema.Table":"架构.表",
+    "Action Status":"操作状态", "Safe To Purge:":"可安全清理：", "No reads/writes this year.":"本年度无读写。",
+    "Look Closer:":"需进一步检查：", "Read-only, no new data.":"只读，无新数据。",
+    "Total Rows":"总行数", "Last Update":"最后更新", "Last Scan/Seek":"最后扫描/查找",
+    "Displaying 0 / 0 tables":"显示 0 / 0 张表", "Load More tables...":"加载更多表...",
+    "💽 Server Drives":"服务器磁盘", "Drive Letter":"盘符", "Free Space (GB)":"可用空间（GB）",
+    "Total Space (GB)":"总空间（GB）", "Free %":"可用百分比", "🗄️ Databases on Server":"服务器上的数据库",
+    "ONLINE:":"在线：", "Healthy and readable.":"健康且可读写。", "RECOVERY:":"恢复中：",
+    "DB is currently starting up after a crash.":"数据库正在崩溃后启动。", "SUSPECT:":"可疑：",
+    "Size (MB)":"大小（MB）", "Backup (24h)":"备份（24 小时）", "OK:":"正常：",
+    "A Full or Differential backup completed successfully in the last 24 hours.":"最近 24 小时内已完成完整或差异备份。",
+    "MISSING:":"缺失：", "Auto-Shrink":"自动收缩", "DBA WARNING:":"DBA 警告：",
+    "Auto-Shrink should ALWAYS be OFF.":"自动收缩应始终关闭。", "ALTER DATABASE [db] SET AUTO_SHRINK OFF":"保留原 SQL 命令",
+    "Log Usage":"日志使用率", "Log Wait Reason":"日志等待原因", "DBA CHEAT SHEET: LOG WAIT RESOLUTION":"DBA 速查：日志等待处理",
+    "NOTHING:":"无等待：", "Database log is healthy.":"数据库日志健康。", "LOG_BACKUP:":"日志备份：",
+    "The log file is full and waiting to be cleared.":"日志文件已满，等待清理。", "Run":"执行",
+    "BACKUP LOG [DB_Name] TO DISK='...'":"保留原 SQL 命令", "ACTIVE_TRANSACTION:":"活动事务：",
+    "An open query forgot to COMMIT, blocking the log.":"有未提交的查询阻塞日志。",
+    "Check 'Long Queries' card. Find the session and run":"查看“长时间查询”卡片，找到会话并执行",
+    "KILL [ID]":"KILL [ID]", "AVAILABILITY_REPLICA:":"可用性副本：", "Waiting on AG secondary node.":"等待可用性组辅助节点。",
+    "Check AG network and Secondary server disk speed.":"检查可用性组网络和辅助服务器磁盘速度。",
+    "REPLICATION:":"复制：", "Log waiting to be read by publisher.":"日志等待发布服务器读取。",
+    "⏪ Database Restores (Last 7 Days)":"数据库还原（最近 7 天）", "Restored By":"还原人",
+    "Restore Date":"还原时间", "⚡ Index Fragmentation Scanner":"索引碎片扫描器",
+    "Background Cached":"后台缓存", "-- All Tables --":"-- 全部表 --", "Load Indexes":"加载索引",
+    "Table Name":"表名", "Index Name":"索引名", "Fragmentation %":"碎片率 %",
+    "ALTER INDEX REORGANIZE":"保留原 SQL 命令", "ALTER INDEX REBUILD":"保留原 SQL 命令",
+    "Page Count":"页数", "We ignore small indexes (":"忽略小索引（",
+    "🔐 Post-Restore Security Validator":"还原后安全验证器",
+    "Identify broken (orphaned) users and review all db_owner admins.":"识别孤立用户并检查所有 db_owner 管理员。",
+    "Validate Security":"验证安全", "Orphaned Users (Broken Access)":"孤立用户（访问失效）",
+    "User Name":"用户名", "Orphaned User:":"孤立用户：",
+    "EXEC sp_change_users_login 'Auto_Fix', 'UserName'":"保留原 SQL 命令",
+    "Account Type":"账号类型", "Database Owners (Full Admin Access)":"数据库所有者（完全管理员权限）",
+    "db_owner":"db_owner", "➕ Add New Server":"添加新服务器", "Database Platform":"数据库平台",
+    "Microsoft SQL Server":"Microsoft SQL Server", "MySQL":"MySQL", "MariaDB":"MariaDB",
+    "PostgreSQL":"PostgreSQL", "Oracle":"Oracle", "Service / Database":"服务 / 数据库",
+    "Database (Default: postgres)":"数据库（默认：postgres）", "Service Name (Required)":"服务名（必填）",
+    "Server Alias (Display Name)":"服务器别名（显示名称）", "Host (IP or DNS Name)":"主机（IP 或域名）",
+    "Port (Optional)":"端口（可选）", "SQL Username":"数据库用户名",
+    "Password (Leave blank to keep current)":"密码（留空则保持不变）",
+    "Disable this server (Exclude from scans)":"禁用此服务器（不参与扫描）", "Save Server":"保存服务器",
+    "Confirm Deletion":"确认删除", "Are you sure you want to remove":"确定要移除",
+    "from the dashboard?":"吗？", "This action cannot be undone.":"此操作无法撤销。",
+    "Cancel":"取消", "Yes, Delete":"确认删除", "Confirm Targeted Scan":"确认定向扫描",
+    "Do you wish to continue?":"是否继续？", "Yes, Scan Now":"立即扫描",
+    "Update Global Cache":"更新全局缓存", "Select the deep scans you want to force-refresh across":"选择要强制刷新的深度扫描，范围：",
+    "ALL":"全部", "enabled servers.":"已启用的服务器。", "⚠️ Heavy Processing Warning":"高负载处理警告",
+    "👻 Ghost Table Hunter Cache":"幽灵表缓存", "⚡ Index Fragmentation Cache":"索引碎片缓存",
+    "📄 Export Dashboard to PDF":"将仪表盘导出为 PDF", "⚠️ Performance Note":"性能提示",
+    "Exporting":"正在导出", "Index Fragmentation":"索引碎片", "Ghost Tables":"幽灵表",
+    "Generate PDF Document":"生成 PDF 文档",
+    "Invalid username or password":"用户名或密码错误", "Too many login attempts. Try again later.":"登录尝试过多，请稍后重试。",
+    "Invalid or missing CSRF token":"CSRF token 无效或缺失", "Server not found":"服务器不存在",
+    "Invalid server alias":"服务器别名无效", "Unsupported platform":"不支持的平台",
+    "Invalid characters in server fields":"服务器字段包含无效字符", "Invalid database":"数据库无效",
+    "Invalid table":"表无效", "Invalid database or table":"数据库或表无效",
+    "Server connection invalid":"服务器连接无效", "No server specified":"未指定服务器",
+    "Alias, Host, and Username are required fields.":"别名、主机和用户名为必填项。",
+    "Password is required for new servers.":"新服务器必须填写密码。", "Oracle service name is required.":"Oracle 服务名必填。",
+    "Failed to reach backend API.":"无法连接后端接口。", "Server deleted successfully.":"服务器删除成功。",
+    "Need login first":"需要先登录", "Never":"从不", "Healthy (0)":"健康（0）",
+    "Safe To Purge":"可安全清理", "Active":"活动中", "Never (No Activity)":"从不（无活动）",
+    "Never (No Data)":"从不（无数据）", "Active: Do Not Touch":"活动中：请勿处理",
+    "SAFE TO PURGE: Dead Table":"可安全清理：僵尸表", "No significant wait bottlenecks detected.":"未发现明显等待瓶颈。",
+    "No active sysadmins found.":"未发现系统管理员账号。", "No databases restored in the last 7 days.":"最近 7 天没有数据库还原记录。",
+    "System is entirely healthy. No active alerts.":"系统完全健康，没有活动告警。",
+    "System is entirely healthy (MySQL read-only checks)":"系统健康（MySQL 只读检查）",
+    "System is entirely healthy (MariaDB read-only checks)":"系统健康（MariaDB 只读检查）",
+    "System is entirely healthy (PostgreSQL read-only checks)":"系统健康（PostgreSQL 只读检查）",
+    "System is entirely healthy (Oracle read-only checks)":"系统健康（Oracle 只读检查）",
+    "Toggle light / dark theme":"切换浅色 / 深色主题", "Show password":"显示密码",
+    "Show/hide password":"显示/隐藏密码", "Logout":"退出登录",
+    "Force refresh specific caches across ALL active servers":"强制刷新所有启用服务器的指定缓存",
+    "Export custom report to PDF":"导出自定义报告为 PDF",
+    "Add Server":"添加服务器", "Edit Server":"编辑服务器", "Delete Server":"删除服务器",
+    "Refresh Dashboard":"刷新仪表盘", "Save":"保存", "Saving...":"保存中...",
+    "LIGHT":"浅色", "DARK":"深色", "e.g. 1433":"例如 1433", "e.g. 3306":"例如 3306",
+    "e.g. 5432":"例如 5432", "e.g. 1521":"例如 1521", "e.g. Production_DB_1":"例如 Production_DB_1",
+    "e.g. 192.168.1.50":"例如 192.168.1.50", "e.g. sa":"例如 sa", "e.g. postgres":"例如 postgres",
+    "e.g. ORCL":"例如 ORCL", "Enter username":"输入用户名", "Enter password":"输入密码"
+  };
+  const ZH_RE = [
+    [/Server '([^']+)' already exists!/g, (m, n) => '服务器“' + n + '”已存在！'],
+    [/Server '([^']+)' added successfully!/g, (m, n) => '服务器“' + n + '”添加成功！'],
+    [/Server '([^']+)' updated!/g, (m, n) => '服务器“' + n + '”已更新！'],
+    [/A server named '([^']+)' already exists!/g, (m, n) => '名为“' + n + '”的服务器已存在！'],
+    [/Displaying (\d+) \/ (\d+) tables/g, '显示 $1 / $2 张表'],
+    [/Last scan: (.+)/g, '上次扫描：$1']
+  ];
+  function zhText(value){
+    if (value === null || value === undefined) return value;
+    const raw = String(value);
+    const key = raw.trim();
+    if (ZH[key] !== undefined) return ZH[key];
+    for (const [re, rep] of ZH_RE) {
+      if (re.test(key)) { re.lastIndex = 0; return key.replace(re, rep); }
+    }
+    return raw;
+  }
+  function isCodeNode(node){
+    const p = node.parentElement;
+    return p && /^(SCRIPT|STYLE)$/.test(p.tagName);
+  }
+  function walkTranslate(node){
+    if (!node) return;
+    if (node.nodeType === 3) {
+      if (isCodeNode(node)) return;
+      const raw = String(node.nodeValue || '');
+      const key = raw.trim();
+      if (!key) return;
+      const tr = zhText(key);
+      if (tr !== key && raw.indexOf(key) >= 0) node.nodeValue = raw.replace(key, tr);
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    if (/^(SCRIPT|STYLE)$/.test(node.tagName)) return;
+    ['title','placeholder','aria-label','alt'].forEach(function(attr){
+      const v = node.getAttribute(attr);
+      if (v === null) return;
+      const tr = zhText(v);
+      if (tr !== v) node.setAttribute(attr, tr);
+    });
+    Array.prototype.forEach.call(node.childNodes, walkTranslate);
+  }
+  function applyZh(root){
+    if (!root) return;
+    walkTranslate(root.nodeType === 9 ? root.documentElement : root);
+  }
+  applyZh(document);
+  if (typeof MutationObserver !== 'undefined') {
+    new MutationObserver(function(mutations){
+      mutations.forEach(function(m){
+        if (m.type === 'childList') {
+          Array.prototype.forEach.call(m.addedNodes, applyZh);
+        } else if (m.type === 'characterData') {
+          applyZh(m.target);
+        }
+      });
+    }).observe(document.documentElement, {subtree:true, childList:true, characterData:true});
+  }
+  if (typeof window.showToast === 'function') {
+    const oldToast = window.showToast;
+    window.showToast = function(message, type){ return oldToast(zhText(message), type); };
+  }
 })();
 </script>
 </body>

@@ -16,6 +16,7 @@ import re
 from collections import defaultdict
 from dotenv import load_dotenv
 from adapters import ADAPTERS, mysql as mysql_adapter
+from adapters import mariadb, postgresql, oracle
 
 # Load environment variables from the .env file
 load_dotenv()
@@ -34,7 +35,15 @@ LOGIN_ATTEMPTS = defaultdict(list)
 SCAN_ATTEMPTS = defaultdict(list)
 SAFE_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_ .$\-]*$")
 MUTATION_WORDS = re.compile(r"\b(INSERT|UPDATE|DELETE|DROP|TRUNCATE|ALTER|CREATE|GRANT|REVOKE|EXEC|EXECUTE|MERGE|REPLACE)\b", re.I)
-ALLOWED_PLATFORMS = {'sqlserver', 'mysql'}
+ALLOWED_PLATFORMS = {'sqlserver', 'mysql', 'mariadb', 'postgresql', 'oracle'}
+
+def normalize_service(platform, value):
+    value = str(value or '').strip()
+    if not value and platform == 'postgresql':
+        return 'postgres'
+    if value and not SAFE_NAME.fullmatch(value):
+        return None
+    return value
 
 def dead_cutoff():
     return (datetime.datetime.now(datetime.timezone.utc).date() - datetime.timedelta(days=730)).isoformat()
@@ -112,6 +121,7 @@ class ServerConfig(db.Model):
     host = db.Column(db.String(255), nullable=False)
     port = db.Column(db.String(10))
     type = db.Column(db.String(50), default="sqlserver")
+    service_name = db.Column(db.String(255))
     user = db.Column(db.String(100), nullable=False)
     password = db.Column(db.String(500), nullable=False)
     is_disabled = db.Column(db.Boolean, default=False)
@@ -190,9 +200,13 @@ def get_platform(alias):
     server = get_server(alias)
     return str(server.type or 'sqlserver').lower() if server else None
 
-def get_target_engine(alias):
-    if alias in target_engines:
-        return target_engines[alias]
+def get_adapter(alias):
+    return ADAPTERS.get(get_platform(alias))
+
+def get_target_engine(alias, database=None):
+    engine_key = alias if not database else f'{alias}:{database}'
+    if engine_key in target_engines:
+        return target_engines[engine_key]
 
     server = get_server(alias)
     if not server or server.is_disabled:
@@ -201,8 +215,13 @@ def get_target_engine(alias):
     pwd = decrypt_password(server.password)
     platform = get_platform(alias)
 
-    if platform == 'mysql':
-        engine = create_engine(mysql_adapter.connect_url(server, pwd), poolclass=NullPool, pool_pre_ping=True)
+    if platform in ('mysql', 'mariadb'):
+        adapter = mysql_adapter if platform == 'mysql' else mariadb
+        engine = create_engine(adapter.connect_url(server, pwd), poolclass=NullPool, pool_pre_ping=True)
+    elif platform == 'postgresql':
+        engine = create_engine(postgresql.connect_url(server, pwd, database), poolclass=NullPool, pool_pre_ping=True)
+    elif platform == 'oracle':
+        engine = create_engine(oracle.connect_url(server, pwd), poolclass=NullPool, pool_pre_ping=True)
     elif platform == 'sqlserver':
         host_str = f"{server.host},{server.port}" if server.port else server.host
         conn_str = f"DRIVER={{ODBC Driver 17 for SQL Server}};SERVER={host_str};DATABASE=master;UID={server.user};PWD={pwd};Encrypt=yes;TrustServerCertificate=yes;"
@@ -211,7 +230,7 @@ def get_target_engine(alias):
     else:
         return None
 
-    target_engines[alias] = engine
+    target_engines[engine_key] = engine
     return engine
 
 # ---------- IDENTIFIER VALIDATION (MSSQL) ----------
@@ -462,11 +481,13 @@ def master_background_scan():
             if not engine: continue
 
             try:
-                if str(server.type or 'sqlserver').lower() == 'mysql':
-                    print("     [1/2] Updating MySQL Ghost Table Cache...")
-                    store_mysql_table_cache(server.alias, mysql_adapter.scan_ghost_tables(engine, dead_cutoff()))
-                    print("     [2/2] Updating MySQL Index Cache...")
-                    store_mysql_index_cache(server.alias, mysql_adapter.scan_indexes(engine))
+                platform = str(server.type or 'sqlserver').lower()
+                adapter = get_adapter(server.alias)
+                if adapter and platform != 'sqlserver':
+                    print(f"     [1/2] Updating {platform.upper()} Ghost Table Cache...")
+                    store_mysql_table_cache(server.alias, adapter.scan_ghost_tables(engine, dead_cutoff()))
+                    print(f"     [2/2] Updating {platform.upper()} Index Cache...")
+                    store_mysql_index_cache(server.alias, adapter.scan_indexes(engine))
                 else:
                     print(f"     [1/2] Updating Ghost Table Cache...")
                     perform_table_scan(server, engine)
@@ -540,6 +561,11 @@ def add_server():
             return jsonify({'error': 'Invalid server alias'}), 400
         if platform not in ALLOWED_PLATFORMS:
             return jsonify({'error': 'Unsupported platform'}), 400
+        service = normalize_service(platform, new_server.get('service_name'))
+        if platform == 'oracle' and not service:
+            return jsonify({'error': 'Oracle service name is required'}), 400
+        if service is None:
+            return jsonify({'error': 'Invalid service name'}), 400
         if MUTATION_WORDS.search(alias) or MUTATION_WORDS.search(str(new_server.get('host', ''))) or MUTATION_WORDS.search(str(new_server.get('user', ''))):
             return jsonify({'error': 'Invalid characters in server fields'}), 400
         if ServerConfig.query.filter_by(alias=alias).first():
@@ -547,7 +573,7 @@ def add_server():
 
         server = ServerConfig(
             alias=alias, host=str(new_server.get('host', '')), port=str(new_server.get('port', '')),
-            type=platform, user=str(new_server.get('user', '')),
+            type=platform, service_name=service, user=str(new_server.get('user', '')),
             password=encrypt_password(new_server.get('password', '')),
             is_disabled=new_server.get('is_disabled', False)
         )
@@ -566,7 +592,7 @@ def get_server_detail():
     if not alias: return jsonify({"error": "No server provided"}), 400
     server = ServerConfig.query.filter_by(alias=alias).first()
     if server: 
-        return jsonify({"host": server.host, "port": server.port, "user": server.user, "type": server.type, "is_disabled": server.is_disabled})
+        return jsonify({"host": server.host, "port": server.port, "user": server.user, "type": server.type, "service_name": server.service_name or '', "is_disabled": server.is_disabled})
     return jsonify({"error": "Server not found"}), 404
 
 @app.route('/api/servers/edit', methods=['POST'])
@@ -590,6 +616,11 @@ def edit_server():
         platform = str(data.get('type', server.type or 'sqlserver')).strip().lower()
         if platform not in ALLOWED_PLATFORMS:
             return jsonify({'error': 'Unsupported platform'}), 400
+        service = normalize_service(platform, data.get('service_name', server.service_name or ''))
+        if platform == 'oracle' and not service:
+            return jsonify({'error': 'Oracle service name is required'}), 400
+        if service is None:
+            return jsonify({'error': 'Invalid service name'}), 400
 
         if original_alias in target_engines:
             del target_engines[original_alias]
@@ -599,6 +630,7 @@ def edit_server():
         server.port = str(data.get('port', server.port))
         server.user = str(data.get('user', server.user))
         server.type = platform
+        server.service_name = service
         server.is_disabled = data.get('is_disabled', server.is_disabled)
         if data.get('password') and str(data.get('password')).strip():
             server.password = encrypt_password(str(data['password']))
@@ -639,10 +671,11 @@ def get_metrics():
         return jsonify({"error": "Server not found, invalid connection string, or server is marked as Disabled."}), 404
 
     platform = get_platform(server_name)
-    if platform == 'mysql':
+    adapter = get_adapter(server_name)
+    if adapter and platform != 'sqlserver':
         try:
-            data = mysql_adapter.get_metrics(engine, get_server(server_name))
-            audit('metrics', alias=server_name, success=True, detail='platform=mysql')
+            data = adapter.get_metrics(engine, get_server(server_name))
+            audit('metrics', alias=server_name, success=True, detail='platform=' + platform)
             return jsonify(data)
         except Exception as e:
             return internal_error('metrics', e, alias=server_name)
@@ -885,12 +918,14 @@ def refresh_table_cache():
     if not server or not engine:
         return jsonify({"error": "Server connection invalid"}), 400
 
-    if get_platform(server_alias) == 'mysql':
+    platform = get_platform(server_alias)
+    adapter = get_adapter(server_alias)
+    if adapter and platform != 'sqlserver':
         try:
-            rows = mysql_adapter.scan_ghost_tables(engine, dead_cutoff())
+            rows = adapter.scan_ghost_tables(engine, dead_cutoff())
             store_mysql_table_cache(server_alias, rows)
-            audit('table_scan', alias=server_alias, success=True, detail='platform=mysql')
-            return jsonify({'success': True, 'message': f'MySQL ghost table cache updated ({len(rows)} tables).'})
+            audit('table_scan', alias=server_alias, success=True, detail='platform=' + platform)
+            return jsonify({'success': True, 'message': f'{platform.upper()} ghost table cache updated ({len(rows)} tables).'})
         except Exception as e:
             return internal_error('table_scan', e, alias=server_alias)
 
@@ -926,12 +961,14 @@ def refresh_index_cache():
     if not server or not engine:
         return jsonify({"error": "Server connection invalid"}), 400
 
-    if get_platform(server_alias) == 'mysql':
+    platform = get_platform(server_alias)
+    adapter = get_adapter(server_alias)
+    if adapter and platform != 'sqlserver':
         try:
-            rows = mysql_adapter.scan_indexes(engine)
+            rows = adapter.scan_indexes(engine)
             store_mysql_index_cache(server_alias, rows)
-            audit('index_scan', alias=server_alias, success=True, detail='platform=mysql')
-            return jsonify({'success': True, 'message': f'MySQL index cache updated ({len(rows)} indexes).'})
+            audit('index_scan', alias=server_alias, success=True, detail='platform=' + platform)
+            return jsonify({'success': True, 'message': f'{platform.upper()} index cache updated ({len(rows)} indexes).'})
         except Exception as e:
             return internal_error('index_scan', e, alias=server_alias)
 
@@ -953,13 +990,15 @@ def get_tables():
     server_name = request.args.get('server')
     db_name = request.args.get('db')
 
-    engine = get_target_engine(server_name)
+    platform = get_platform(server_name)
+    adapter = get_adapter(server_name)
+    engine = get_target_engine(server_name, db_name if platform == 'postgresql' else None)
     if not engine: return jsonify({"error": "Server not found"}), 404
 
-    if get_platform(server_name) == 'mysql':
-        tables = mysql_adapter.list_tables(engine, db_name)
+    if adapter and platform != 'sqlserver':
+        tables = adapter.list_tables(engine, db_name)
         if tables is None: return jsonify({'error': 'Invalid database'}), 400
-        audit('tables_list', alias=server_name, db=db_name, success=True, detail='platform=mysql')
+        audit('tables_list', alias=server_name, db=db_name, success=True, detail='platform=' + platform)
         return jsonify({'tables': tables})
 
     qdb = mssql_quote_db(engine, db_name)
@@ -981,7 +1020,9 @@ def get_indexes():
     db_name = request.args.get('db')
     table_name = request.args.get('table', 'all')
 
-    engine = get_target_engine(server_name)
+    platform = get_platform(server_name)
+    adapter = get_adapter(server_name)
+    engine = get_target_engine(server_name, db_name if platform == 'postgresql' else None)
     if not engine: return jsonify({"error": "Server not found"}), 404
 
     query = IndexCache.query.filter_by(server_alias=server_name, db_name=db_name)
@@ -991,12 +1032,12 @@ def get_indexes():
         indexes = [{"table": r.table_name, "index": r.index_name, "fragmentation": r.fragmentation, "pages": r.page_count} for r in cached_results if r.table_name != "[System_Clean]"]
         return jsonify({"indexes": indexes, "cached": True})
 
-    if get_platform(server_name) == 'mysql':
-        rows = mysql_adapter.get_indexes(engine, db_name, table_name)
+    if adapter and platform != 'sqlserver':
+        rows = adapter.get_indexes(engine, db_name, table_name)
         if rows is None:
             return jsonify({'error': 'Invalid database or table'}), 400
         indexes = [{"table": r['table'], "index": r['index'], "fragmentation": r['fragmentation'], "pages": r['pages']} for r in rows]
-        audit('indexes_scan', alias=server_name, db=db_name, success=True, detail='platform=mysql')
+        audit('indexes_scan', alias=server_name, db=db_name, success=True, detail='platform=' + platform)
         return jsonify({"indexes": indexes, "cached": False})
 
     qdb = mssql_quote_db(engine, db_name)
@@ -1045,14 +1086,16 @@ def get_security():
     server_name = request.args.get('server')
     db_name = request.args.get('db')
 
-    engine = get_target_engine(server_name)
+    platform = get_platform(server_name)
+    adapter = get_adapter(server_name)
+    engine = get_target_engine(server_name, db_name if platform == 'postgresql' else None)
     if not engine: return jsonify({"error": "Server not found"}), 404
 
-    if get_platform(server_name) == 'mysql':
-        data = mysql_adapter.get_security(engine, db_name)
+    if adapter and platform != 'sqlserver':
+        data = adapter.get_security(engine, db_name)
         if data is None:
             return jsonify({'error': 'Invalid database'}), 400
-        audit('security_scan', alias=server_name, db=db_name, success=True, detail='platform=mysql')
+        audit('security_scan', alias=server_name, db=db_name, success=True, detail='platform=' + platform)
         return jsonify(data)
 
     qdb = mssql_quote_db(engine, db_name)
@@ -1090,15 +1133,22 @@ if __name__ == '__main__':
             db.session.commit()
             print("✅ Successfully migrated database: Added is_disabled column.")
         except Exception:
-            db.session.rollback() 
-        
+            db.session.rollback()
+
+        try:
+            db.session.execute(text("ALTER TABLE server_config ADD COLUMN service_name VARCHAR(255)"))
+            db.session.commit()
+            print("✅ Successfully migrated database: Added service_name column.")
+        except Exception:
+            db.session.rollback()
+
     if os.path.exists('config.json'):
         try:
             with open('config.json', 'r') as f:
                 old_configs = json.load(f)
             for alias, c in old_configs.items():
                 if not ServerConfig.query.filter_by(alias=alias).first():
-                    server = ServerConfig(alias=alias, host=c.get("host"), port=c.get("port"), type=c.get("type", "sqlserver"), user=c.get("user"), password=c.get("password"))
+                    server = ServerConfig(alias=alias, host=c.get("host"), port=c.get("port"), type=c.get("type", "sqlserver"), service_name=c.get("service_name"), user=c.get("user"), password=c.get("password"))
                     db.session.add(server)
             db.session.commit()
             os.rename('config.json', 'config.json.backup_migrated')

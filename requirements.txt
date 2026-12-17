@@ -7,3 +7,5 @@ APScheduler
 python-dotenv
 waitress
 PyMySQL
+psycopg[binary]
+oracledb

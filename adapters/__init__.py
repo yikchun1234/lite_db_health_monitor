@@ -1,12 +1,15 @@
 """Database platform adapters.
 
-Each adapter exposes the same normalized interface and never imports app.py,
-so a failure in one adapter cannot affect another platform.
+Each adapter is stateless and never imports app.py, so a failure in one
+adapter cannot affect another platform.
 """
-from . import mysql
+from . import mysql, mariadb, postgresql, oracle
 
 ADAPTERS = {
     'mysql': mysql,
+    'mariadb': mariadb,
+    'postgresql': postgresql,
+    'oracle': oracle,
 }
 
-__all__ = ['ADAPTERS', 'mysql']
+__all__ = ['ADAPTERS', 'mysql', 'mariadb', 'postgresql', 'oracle']
