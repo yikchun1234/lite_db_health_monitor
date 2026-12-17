@@ -1,9 +1,9 @@
 <div align="center">
-  <h1>📊 Lite DB Health Monitor (MSSQL)</h1>
-  <p><i>A lightweight, zero-footprint web dashboard for real-time monitoring of SQL Server health, security, and performance.</i></p>
+  <h1>📊 Lite DB Health Monitor</h1>
+  <p><i>A lightweight, zero-footprint web dashboard for real-time monitoring of SQL Server, MySQL, MariaDB, PostgreSQL and Oracle health, security, and performance.</i></p>
 
   <img src="https://img.shields.io/badge/Python-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python">
-  <img src="https://img.shields.io/badge/SQL_Server-CC292B?style=for-the-badge&logo=microsoft-sql-server&logoColor=white" alt="SQL Server">
+  <img src="https://img.shields.io/badge/Multi--DB-2471A3?style=for-the-badge" alt="Multi Database">
   <img src="https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge" alt="License">
   
   <br>
@@ -14,15 +14,15 @@
 
   <br><br>
 
-  <img src="https://img.shields.io/github/last-commit/yikchun1234/lite_db_health_monitor_mssql?style=for-the-badge" alt="Last Commit">
-  <img src="https://img.shields.io/github/repo-size/yikchun1234/lite_db_health_monitor_mssql?style=for-the-badge" alt="Repo Size">
+  <img src="https://img.shields.io/github/last-commit/yikchun1234/lite_db_health_monitor?style=for-the-badge" alt="Last Commit">
+  <img src="https://img.shields.io/github/repo-size/yikchun1234/lite_db_health_monitor?style=for-the-badge" alt="Repo Size">
 </div>
 
 ---
 
 ### 🚀 Key Features
 
-* **⚡ Live Performance Metrics:** Monitor CPU utilization, Wait Statistics, and TempDB contention in real-time.
+* **⚡ Live Performance Metrics:** Monitor CPU utilization, wait statistics, connections and long-running queries in real-time where supported by each platform.
 * **💽 Disk & I/O Tracking:** Automated tracking of drive space and aggregated physical disk I/O latency.
 * **🛡️ Security Auditing:** Detect brute-force login attempts, orphaned users, and sysadmin logins instantly.
 * **🔎 Smart Index Scanner:** Background-cached index fragmentation analysis with **Zero-Impact** on production performance.
@@ -39,7 +39,7 @@
 Before running the application, ensure you have the following installed:
 
 1. **Python 3.x:** [Download here](https://www.python.org/downloads/)
-2. **ODBC Driver 17 for SQL Server:** Necessary for the Python-to-SQL connection.
+2. **ODBC Driver 17 for SQL Server:** Only required if you monitor SQL Server instances. Other platform drivers are installed by `requirements.txt`.
 
 ---
 
@@ -47,8 +47,8 @@ Before running the application, ensure you have the following installed:
 
 **1. Clone the Repository:**
 
-    git clone https://github.com/yikchun1234/lite_db_health_monitor_mssql.git
-    cd lite_db_health_monitor_mssql
+    git clone https://github.com/yikchun1234/lite_db_health_monitor.git
+    cd lite_db_health_monitor
 
 **2. Install Dependencies:**
 
@@ -67,7 +67,7 @@ Before running the application, ensure you have the following installed:
 
 1. **Access the UI:** Open your browser to `http://localhost:5000`.
 2. **Login:** Use the credentials defined in your `.env` file.
-3. **Add Servers:** Use the **"+"** button to securely register your SQL Server instances (Passwords are encrypted locally in SQLite).
+3. **Add Servers:** Use the **"+"** button to securely register your database servers (SQL Server, MySQL, MariaDB, PostgreSQL or Oracle). Passwords are encrypted locally in SQLite.
 4. **Refresh:** Select your server and click **Refresh Dashboard** for live data.
 
 > [!CAUTION]
