@@ -3225,7 +3225,9 @@ html[data-theme="dark"] [style*="background:#ccfbf1"]{background:var(--accent-so
     btn.title='Toggle light / dark theme'; btn.setAttribute('aria-label','Toggle light / dark theme');
     function paint(){
       var dark=document.documentElement.getAttribute('data-theme')==='dark';
-      btn.innerHTML='<span class="theme-icon">'+(dark?'☾':'☀')+'</span><span class="theme-label">'+(dark?'DARK':'LIGHT')+'</span>';
+      var zh=true; try{ zh=localStorage.getItem('dbm-lang') !== 'en'; }catch(e){}
+      var label=dark?(zh?'浅色':'LIGHT'):(zh?'深色':'DARK');
+      btn.innerHTML='<span class="theme-icon">'+(dark?'☀':'☾')+'</span><span class="theme-label">'+label+'</span>';
     }
     paint();
     btn.addEventListener('click',function(){
