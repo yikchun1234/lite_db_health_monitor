@@ -383,8 +383,8 @@
 <div class="login-wrapper">
     <div class="login-card">
         <button class="info-btn-login" onclick="openAboutModal()" title="About this portal">i</button>
-        <div class="login-visual" style="margin-bottom: 14px; color: var(--accent);">
-            <svg width="64" height="64" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+        <div class="login-mark">
+            <svg viewBox="0 0 64 64" fill="none" aria-hidden="true">
                 <defs>
                     <linearGradient id="dbHeartbeatGradient" x1="12" y1="7" x2="52" y2="55" gradientUnits="userSpaceOnUse">
                         <stop stop-color="#38bdf8"/>
@@ -2995,14 +2995,16 @@ body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;opa
   border:1px solid var(--line)!important;border-radius:20px!important;box-shadow:var(--shadow)!important;
   backdrop-filter:blur(16px);overflow:hidden;animation:dbmPanel .6s var(--ease) both}
 .login-card::before{content:"";position:absolute;left:0;right:0;top:0;height:3px;background:linear-gradient(90deg,transparent,var(--accent),transparent)}
-.login-card::after{content:"";position:absolute;width:190px;height:190px;right:-74px;top:-84px;border:1px solid var(--line);border-radius:50%;box-shadow:0 0 0 26px color-mix(in srgb,var(--accent) 4%,transparent)}
+.login-card::after{content:"";position:absolute;width:190px;height:190px;right:-74px;top:-84px;border:1px solid var(--line);border-radius:50%;box-shadow:0 0 0 26px color-mix(in srgb,var(--accent) 4%,transparent);pointer-events:none}
 .login-card > div[style*="font-size: 50px"]{display:none!important}
 .login-card h2{font-family:var(--font-d);font-size:1.28rem!important;letter-spacing:.10em;text-transform:uppercase;color:var(--text)!important;margin:0 0 6px!important}
-.login-card h2::before{content:"";display:block;width:58px;height:58px;margin:0 auto 20px;border:1px solid var(--line-strong);border-radius:50%;background:var(--accent-soft);position:relative}
-.login-card h2::after{content:"";display:block;width:26px;height:2px;margin:-32px auto 30px;background:linear-gradient(90deg,var(--accent),var(--purple));border-radius:2px}
+.login-card h2::before{display:none!important}
+.login-card h2::after{content:"";display:block;width:26px;height:2px;margin:-2px auto 26px;background:linear-gradient(90deg,var(--accent),var(--purple));border-radius:2px}
+.login-mark{width:58px;height:58px;margin:0 auto 16px;border:1px solid var(--line-strong);border-radius:50%;background:var(--accent-soft);display:flex;align-items:center;justify-content:center;position:relative;z-index:2;overflow:hidden}
+.login-mark svg{width:40px;height:40px}
 .login-card p{color:var(--muted)!important;font-size:13px!important;margin-bottom:26px!important}
 .login-card > div:last-child{color:var(--faint)!important;font-family:var(--font-m);font-size:10px!important;letter-spacing:.08em}
-.info-btn-login{background:var(--surface-2)!important;color:var(--muted)!important;border:1px solid var(--line)!important;width:30px!important;height:30px!important;min-width:30px!important}
+.info-btn-login{background:var(--surface-2)!important;color:var(--muted)!important;border:1px solid var(--line)!important;width:30px!important;height:30px!important;min-width:30px!important;position:absolute!important;top:15px!important;right:15px!important;z-index:5}
 .info-btn-login:hover{background:var(--accent-soft)!important;color:var(--accent)!important;transform:scale(1.06)!important}
 
 /* ---------- HEADER / CONTROLS ---------- */
@@ -3178,7 +3180,7 @@ strong{color:var(--text)!important;font-weight:700}
 .disabled-item{color:var(--faint)!important;font-style:italic}
 
 /* ---------- THEME TOGGLE ---------- */
-#themeToggle{position:fixed;left:18px;bottom:18px;z-index:1200;min-width:auto!important;width:auto!important;height:36px!important;padding:0 14px!important;border-radius:20px!important;background:var(--glass)!important;color:var(--muted)!important;border:1px solid var(--line)!important;box-shadow:var(--shadow)!important;font-family:var(--font-d)!important;font-size:9px!important;letter-spacing:.14em;backdrop-filter:blur(12px)}
+#themeToggle{position:fixed;left:18px;bottom:60px;z-index:1200;min-width:auto!important;width:auto!important;height:36px!important;padding:0 14px!important;border-radius:20px!important;background:var(--glass)!important;color:var(--muted)!important;border:1px solid var(--line)!important;box-shadow:var(--shadow)!important;font-family:var(--font-d)!important;font-size:9px!important;letter-spacing:.14em;backdrop-filter:blur(12px)}
 #themeToggle:hover{color:var(--accent)!important;border-color:var(--line-strong)!important;transform:translateY(-1px)!important}
 #themeToggle .theme-icon{font-size:13px;letter-spacing:0;margin-right:7px;color:var(--accent)}
 
