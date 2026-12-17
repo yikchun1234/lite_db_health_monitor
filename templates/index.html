@@ -1382,7 +1382,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const globalTooltip = document.getElementById('globalTooltip');
     document.addEventListener('mousemove', function(e) {
         if (e.target.classList && e.target.classList.contains('has-tooltip')) {
-            globalTooltip.textContent = e.target.getAttribute('data-tooltip') || '';
+            globalTooltip.innerHTML = e.target.getAttribute('data-tooltip') || '';
             globalTooltip.style.opacity = '1';
             globalTooltip.style.visibility = 'visible';
 
@@ -3413,6 +3413,99 @@ html[data-theme="dark"] [style*="background:#ccfbf1"]{background:var(--accent-so
     "e.g. 192.168.1.50":"例如 192.168.1.50", "e.g. sa":"例如 sa", "e.g. postgres":"例如 postgres",
     "e.g. ORCL":"例如 ORCL", "Enter username":"输入用户名", "Enter password":"输入密码"
   };
+  const TOOLTIP_ZH = {
+    "<strong>1:</strong> 823/824 Hardware Read Error<br><strong>2:</strong> Bad Checksum<br><strong>3:</strong> Torn Page":"<strong>1：</strong>823/824 硬件读取错误<br><strong>2：</strong>校验和错误<br><strong>3：</strong>页损坏",
+    "<strong>Account Type:</strong><br><br><strong>SQL_LOGIN:</strong> A basic password account created inside SQL Server.<br><strong>WINDOWS_LOGIN:</strong> A specific user linked from Active Directory.<br><strong>WINDOWS_GROUP:</strong> An entire AD group (Highly dangerous if not monitored!).":"<strong>账号类型：</strong><br><br><strong>SQL_LOGIN：</strong>SQL Server 内部创建的普通密码账号。<br><strong>WINDOWS_LOGIN：</strong>来自 Active Directory 的指定用户。<br><strong>WINDOWS_GROUP：</strong>整个 AD 组（不监控非常危险！）。",
+    "<strong>Active:</strong> The account can currently log in.<br><strong>Disabled:</strong> The account exists for history, but has been locked by a DBA.":"<strong>启用：</strong>该账号当前可以登录。<br><strong>禁用：</strong>账号保留作历史记录，但已被 DBA 锁定。",
+    "<strong>BEST PRACTICE:</strong> All TempDB data files (.mdf/.ndf) must be EXACTLY the same size to ensure proportional fill works correctly. If one is bigger than the others, queries will slow down.":"<strong>最佳实践：</strong>所有 TempDB 数据文件（.mdf/.ndf）必须大小完全一致，比例填充才会正常。若某个文件较大，查询会变慢。",
+    "<strong>Connection Leaks:</strong> If this number is extremely high (e.g., > 500) for a single app, developers likely forgot to run <code>conn.Close()</code> in their code!":"<strong>连接泄漏：</strong>若单个应用此数值极高（例如 > 500），开发人员很可能忘记在代码中执行 <code>conn.Close()</code>！",
+    "<strong>DANGER:</strong> If this is gigabytes of wasted space, developers need to parameterize their queries, or you must enable 'Optimize for Ad Hoc Workloads' at the server level.":"<strong>危险：</strong>若浪费空间达到数 GB，开发人员需要参数化查询，或你必须在服务器级别启用“即席工作负载优化”。",
+    "<strong>DANGER:</strong> If your C: drive hits 0%, the Windows OS will blue-screen. If a Data drive hits 0%, SQL Server will completely halt all inserts/updates!<br><br>Keep this above 10-15%.":"<strong>危险：</strong>C: 盘到 0% 时 Windows 会蓝屏；数据盘到 0% 时 SQL Server 会完全停止插入/更新！<br><br>请保持在 10-15% 以上。",
+    "<strong>DBA CHEAT SHEET: LOG WAIT RESOLUTION</strong><br><hr style='border:0; border-top:1px solid #475569; margin:8px 0;'><strong style='color:#10b981;'>NOTHING:</strong> Database log is healthy.<br><br><strong style='color:#ef4444;'>LOG_BACKUP:</strong> The log file is full and waiting to be cleared.<br><em>Fix:</em> Run <code>BACKUP LOG [DB_Name] TO DISK='...'</code><br><br><strong style='color:#f59e0b;'>ACTIVE_TRANSACTION:</strong> An open query forgot to COMMIT, blocking the log.<br><em>Fix:</em> Check 'Long Queries' card. Find the session and run <code>KILL [ID]</code>.<br><br><strong style='color:#f59e0b;'>AVAILABILITY_REPLICA:</strong> Waiting on AG secondary node.<br><em>Fix:</em> Check AG network and Secondary server disk speed.<br><br><strong style='color:#f59e0b;'>REPLICATION:</strong> Log waiting to be read by publisher.<br><em>Fix:</em> Open Replication Monitor, check for broken distributions.":"<strong>DBA 速查：日志等待处理</strong><br><hr style='border:0; border-top:1px solid #475569; margin:8px 0;'><strong style='color:#10b981;'>NOTHING：</strong>数据库日志健康。<br><br><strong style='color:#ef4444;'>LOG_BACKUP：</strong>日志文件已满，等待清理。<br><em>处理：</em>执行 <code>BACKUP LOG [DB_Name] TO DISK='...'</code><br><br><strong style='color:#f59e0b;'>ACTIVE_TRANSACTION：</strong>打开的查询忘记 COMMIT，阻塞日志。<br><em>处理：</em>查看“长时间查询”卡片，找到会话并执行 <code>KILL [ID]</code>。<br><br><strong style='color:#f59e0b;'>AVAILABILITY_REPLICA：</strong>等待 AG 辅助节点。<br><em>处理：</em>检查 AG 网络和辅助服务器磁盘速度。<br><br><strong style='color:#f59e0b;'>REPLICATION：</strong>日志等待发布服务器读取。<br><em>处理：</em>打开复制监视器，检查分发是否中断。",
+    "<strong>DBA WARNING:</strong> Auto-Shrink should ALWAYS be OFF.<br><br>If ON, it constantly shrinks and expands files, causing massive physical disk fragmentation and terrible performance.<br><br><em>Fix:</em> <code>ALTER DATABASE [db] SET AUTO_SHRINK OFF</code>":"<strong>DBA 警告：</strong>自动收缩应始终关闭。<br><br>开启后会不断收缩和扩展文件，造成严重磁盘碎片和性能下降。<br><br><em>处理：</em><code>ALTER DATABASE [db] SET AUTO_SHRINK OFF</code>",
+    "<strong>HEALTHY / SYNCHRONIZED:</strong> Perfect.<br><br><strong>NOT_SYNCHRONIZING:</strong> Replication has broken. Check the network connection between primary and secondary nodes immediately.":"<strong>健康 / 已同步：</strong>状态完美。<br><br><strong>未同步：</strong>复制已中断。请立即检查主节点与辅助节点之间的网络连接。",
+    "<strong>Ideal:</strong> < 10ms<br><strong>Critical:</strong> > 20ms for Log files.<br><br>If writes are slow, your INSERT/UPDATE queries will freeze.":"<strong>理想：</strong>< 10 毫秒<br><strong>严重：</strong>日志文件 > 20 毫秒。<br><br>写入慢时，INSERT/UPDATE 查询会卡住。",
+    "<strong>Ideal:</strong> < 10ms<br><strong>Warning:</strong> 20-50ms<br><strong>Critical:</strong> > 50ms<br><br>If reads are slow, your queries will hang waiting for data from the disk.":"<strong>理想：</strong>< 10 毫秒<br><strong>警告：</strong>20-50 毫秒<br><strong>严重：</strong>> 50 毫秒<br><br>读取慢时，查询会一直等待磁盘数据。",
+    "<strong>Log Send Queue:</strong> The amount of data generated on the Primary server waiting to be sent across the network.<br><br>If this is high, your <strong>Network connection</strong> is too slow!":"<strong>日志发送队列：</strong>主服务器生成、等待通过网络发送的数据量。<br><br>若该值很高，说明<strong>网络连接</strong>太慢！",
+    "<strong>Login Name:</strong> The exact SQL or Windows Domain account that has been granted full SysAdmin (god-mode) access to this server.":"<strong>登录名：</strong>被授予此服务器完整 SysAdmin（最高权限）的 SQL 或 Windows 域账号。",
+    "<strong>OK:</strong> A Full or Differential backup completed successfully in the last 24 hours.<br><br><strong>MISSING:</strong> No backup exists! Check your backup jobs immediately.":"<strong>正常：</strong>最近 24 小时内已完成完整或差异备份。<br><br><strong>缺失：</strong>没有备份！请立即检查备份作业。",
+    "<strong>ONLINE:</strong> Healthy and readable.<br><strong>RECOVERY:</strong> DB is currently starting up after a crash.<br><strong>SUSPECT:</strong> Data file is corrupted. Hardware failure likely.":"<strong>在线：</strong>健康且可读。<br><strong>恢复中：</strong>数据库正在崩溃后启动。<br><strong>可疑：</strong>数据文件已损坏，可能硬件故障。",
+    "<strong>Orphaned User:</strong> This user is mapped inside the database, but their master server-level login is broken or missing. The app using this account will FAIL to connect.<br><br><em>Fix:</em> <code>EXEC sp_change_users_login 'Auto_Fix', 'UserName'</code>":"<strong>孤立用户：</strong>该用户映射在数据库内，但服务器级登录已损坏或缺失。使用此账号的应用会连接失败。<br><br><em>处理：</em><code>EXEC sp_change_users_login 'Auto_Fix', 'UserName'</code>",
+    "<strong>PAGELATCH Contention:</strong> The number of active queries bottlenecked trying to allocate new pages in TempDB.<br><br><em>Fix:</em> Increase the number of TempDB data files to match your logical CPU core count (up to 8).":"<strong>PAGELATCH 争用：</strong>因在 TempDB 分配新页而受阻的活动查询数量。<br><br><em>处理：</em>增加 TempDB 数据文件数量，使其与逻辑 CPU 核心数一致（最多 8 个）。",
+    "<strong>Redo Queue:</strong> The data has reached the Secondary server, but is waiting to be written to disk.<br><br>If this is high, your Secondary server's <strong>Disk or CPU</strong> is too slow!":"<strong>重做队列：</strong>数据已到达辅助服务器，但等待写入磁盘。<br><br>若该值很高，说明辅助服务器的<strong>磁盘或 CPU</strong>太慢！",
+    "<strong>SAFE TO RENAME/DETACH:</strong> Suggest to rename or detach and monitor for 1-2 weeks before permanent removal.<br><br><strong>ACTIVE: DB has activity:</strong> Database is in use. Safe to ignore.":"<strong>可安全重命名/分离：</strong>建议先重命名或分离并观察 1-2 周，再永久删除。<br><br><strong>活动中：数据库仍有活动：</strong>数据库正在使用，可忽略。",
+    "<strong>Session ID (SPID):</strong> The unique process number. If a query is stuck or blocking others, you can kill it by running:<br><br><code>KILL [Session ID]</code>":"<strong>会话 ID（SPID）：</strong>唯一进程号。若查询卡住或阻塞其他查询，可执行：<br><br><code>KILL [Session ID]</code>",
+    "<strong>Wait Type:</strong> The specific bottleneck causing queries to slow down right now.<br><br><strong>CXPACKET:</strong> Parallelism (usually safe, but high numbers mean bad indexes).<br><strong>PAGEIOLATCH:</strong> Disk drive is too slow to read data.<br><strong>SOS_SCHEDULER_YIELD:</strong> CPU is maxed out.":"<strong>等待类型：</strong>当前导致查询变慢的具体瓶颈。<br><br><strong>CXPACKET：</strong>并行处理（通常安全，但数值高说明索引不好）。<br><strong>PAGEIOLATCH：</strong>磁盘读取数据太慢。<br><strong>SOS_SCHEDULER_YIELD：</strong>CPU 已满负荷。",
+    "<strong>WARNING:</strong> If this number is over 1000, your transaction log is heavily fragmented. <br><br><em>Fix:</em> Wait for an off-hours window, run DBCC SHRINKFILE on the log, and re-grow it in large chunks (e.g., 4000MB or 8000MB) instead of small auto-growths.":"<strong>警告：</strong>若此数值超过 1000，事务日志碎片严重。<br><br><em>处理：</em>等待业务低峰期，对日志执行 DBCC SHRINKFILE，然后按大块（如 4000MB 或 8000MB）重新增长，避免小步自动增长。",
+    "Categorized via Golden Rule Logic:<br><br><strong>Safe To Purge:</strong> No reads/writes this year.<br><strong>Look Closer:</strong> Read-only, no new data.<br><strong>Active:</strong> Still actively written to.":"按黄金规则分类：<br><br><strong>可安全清理：</strong>本年度无读写。<br><strong>需进一步检查：</strong>只读，无新数据。<br><strong>活动中：</strong>仍有写入。",
+    "Combined physical size of the Data (.mdf) and Log (.ldf) files on disk.":"磁盘上数据文件（.mdf）和日志文件（.ldf）的物理总大小。",
+    "Data currently sitting inside this specific file.":"当前位于该具体文件内的数据。",
+    "Empty space inside this file.":"该文件内的剩余空间。",
+    "How long the job has been running. Keep an eye out for jobs (like backups or index rebuilds) that have been running significantly longer than their usual duration.":"作业已运行时长。请留意备份或索引重建等作业是否明显超过平常耗时。",
+    "How long this exact query has been running. Anything over 60 seconds is usually a red flag for OLTP databases.":"该查询已运行时长。对 OLTP 数据库来说，超过 60 秒通常是危险信号。",
+    "How much system memory this clerk is currently hogging.":"该内存分配器当前占用的系统内存量。",
+    "How physically scattered the data is on the hard drive.<br><br><strong>10% - 30%:</strong> Run <code>ALTER INDEX REORGANIZE</code><br><strong>> 30%:</strong> Run <code>ALTER INDEX REBUILD</code>":"数据在硬盘上的物理分散程度。<br><br><strong>10% - 30%：</strong>执行 <code>ALTER INDEX REORGANIZE</code><br><strong>> 30%：</strong>执行 <code>ALTER INDEX REBUILD</code>",
+    "Internal SQL Server processes consuming RAM.<br><br><strong>MEMORYCLERK_SQLBUFFERPOOL:</strong> Normal data cache.<br><strong>CACHESTORE_SQLCP:</strong> Query Plan Cache (Watch out if this is massive!)":"占用内存的 SQL Server 内部进程。<br><br><strong>MEMORYCLERK_SQLBUFFERPOOL：</strong>正常数据缓存。<br><strong>CACHESTORE_SQLCP：</strong>查询计划缓存（如果非常大要注意！）",
+    "Plans that were executed exactly ONE time and never reused. This is pure waste!":"只执行一次且从未复用的计划。这是纯粹浪费！",
+    "Raw Gigabytes remaining on the drive.":"磁盘剩余原始 GB 数。",
+    "Ready-to-use T-SQL script. <em>Note: Always review before running in Production!</em>":"可直接使用的 T-SQL 脚本。<em>注意：在生产环境执行前务必检查！</em>",
+    "Review the IP address and username attempting to log in.":"检查尝试登录的 IP 地址和用户名。",
+    "Shows how full the active Transaction Log file is. If this bar reaches 100%, the database will freeze completely and reject all new data!<br><br>If it is filling up rapidly, check the Log Wait Reason.":"显示当前事务日志文件的使用率。若达到 100%，数据库将完全冻结并拒绝所有新数据！<br><br>若增长很快，请检查日志等待原因。",
+    "Size of temporary tables (#table) explicitly created by developers or users.":"开发人员或用户显式创建的临时表（#table）大小。",
+    "Space used by the SQL engine for sorting, hashing, and spooling large queries. If this is massive, you have bad queries missing indexes.":"SQL 引擎用于大型查询排序、哈希和假脱机占用空间。若很大，说明查询不好或缺少索引。",
+    "Space used for Snapshot Isolation and Triggers.":"快照隔离和触发器使用的空间。",
+    "SQL Login or Windows Identity.":"SQL 登录名或 Windows 身份。",
+    "The actual SQL code being executed.<br><br>If it ends in <strong>[TRUNCATED]</strong>, the code was too massive to display fully on the dashboard.":"正在执行的实际 SQL 代码。<br><br>若以 <strong>[已截断]</strong> 结尾，说明代码太长，无法在面板完整显示。",
+    "The B-Tree structure used to speed up queries.":"用于加速查询的 B 树结构。",
+    "The cumulative amount of time the server has spent waiting on this specific bottleneck since the last server reboot.":"自上次服务器重启以来，服务器在该瓶颈上累计等待的时间。",
+    "The database containing the orphaned user.":"包含孤立用户的数据库。",
+    "The database currently caching data pages into the server's RAM.":"当前正在把数据页缓存到服务器内存的数据库。",
+    "The database suffering from data corruption.":"发生数据损坏的数据库。",
+    "The database that is joined to the AlwaysOn Availability Group cluster.":"加入 AlwaysOn 可用性组集群的数据库。",
+    "The database that was restored.":"被还原的数据库。",
+    "The database the application is connecting to.":"应用正在连接的数据库。",
+    "The database transaction log being analyzed.":"正在分析的事务日志所属数据库。",
+    "The database where the slow query ran.":"慢查询运行的数据库。",
+    "The database where this user holds owner privileges.":"该用户拥有所有者权限的数据库。",
+    "The database whose files are experiencing latency.":"文件出现延迟的数据库。",
+    "The destination server that is receiving the replicated data.":"接收复制数据的目标服务器。",
+    "The estimated percentage (%) by which query performance would improve if you created this index.":"创建该索引后查询性能预计提升的百分比（%）。",
+    "The exact 8KB page on the hard drive that is unreadable.":"硬盘上无法读取的精确 8KB 页。",
+    "The exact date and time the job began execution.":"作业开始执行的准确日期和时间。",
+    "The exact date and time the job threw an error. Note: If the job ran again later and succeeded, it will automatically disappear from this list!":"作业报错的准确日期和时间。注意：若之后重新运行成功，会自动从列表中消失！",
+    "The exact table name.":"准确的表名。",
+    "The exact text from the SQL Server Error Log. Look out for hardware I/O issues, memory dumps, or rapid login failures.":"SQL Server 错误日志中的准确文本。注意硬件 I/O 问题、内存转储或快速登录失败。",
+    "The exact timestamp of the last INSERT, UPDATE, or DELETE.<br><br>If this says 'Never', the data is completely stagnant.":"最后一次 INSERT、UPDATE 或 DELETE 的准确时间。<br><br>若显示“从不”，说明数据完全停滞。",
+    "The exact timestamp of the most recent INSERT, UPDATE, or DELETE against any table in this database.":"该数据库中任意表最近一次 INSERT、UPDATE 或 DELETE 的准确时间。",
+    "The exact timestamp of the most recent SELECT query against any table in this database.":"该数据库中任意表最近一次 SELECT 查询的准确时间。",
+    "The exact user who executed the RESTORE command. Useful for finding out 'Who overwrote my data?!'":"执行 RESTORE 命令的准确用户。用于排查“谁覆盖了我的数据？！”",
+    "The high-level error returned by the server. <br><br><em>Pro Tip:</em> Open SSMS, go to SQL Server Agent -> Job Activity Monitor to see the exact step that failed.":"服务器返回的高级错误。<br><br><em>提示：</em>打开 SSMS，进入 SQL Server 代理 -> 作业活动监视器，查看失败的具体步骤。",
+    "The internal name of the tempdb data/log file.":"tempdb 数据/日志文件的内部名称。",
+    "The internal thread (e.g., spid55, Logon) that caused the error.":"导致错误的内部线程（例如 spid55、Logon）。",
+    "The last time a SELECT query read data from this table.<br><br>If this says 'Never', nobody has looked at this data since the server last rebooted.":"最近一次 SELECT 查询读取该表的时间。<br><br>若显示“从不”，说明自服务器上次重启后无人查看该数据。",
+    "The logical database housing the tables and data.":"承载表和数据的逻辑数据库。",
+    "The name of the automated job currently executing on the server.":"服务器上当前正在执行的自动化作业名称。",
+    "The name of the automated SQL Server Agent Job that crashed.":"崩溃的 SQL Server 代理自动化作业名称。",
+    "The parent table the index belongs to.":"索引所属的父表。",
+    "The percentage this bottleneck represents out of all active bottlenecks on the server. If a single wait type is over 50%, it's your primary issue!":"该瓶颈占服务器所有活动瓶颈的百分比。若单一等待类型超过 50%，它就是主要问题！",
+    "The physical hard drive partition on the Windows OS level where database files are stored.":"Windows 操作系统层面存放数据库文件的物理硬盘分区。",
+    "The physical volume containing the database file.":"包含数据库文件的物理卷。",
+    "The size of the index. (1 Page = 8 Kilobytes).<br><br>We ignore small indexes (< 1000 pages) because they fit entirely in RAM, so fragmentation doesn't affect their speed.":"索引大小。（1 页 = 8 KB）。<br><br>忽略小索引（< 1000 页），因为它们完全放入内存，碎片不会影响速度。",
+    "The specific account making the connections.":"建立连接的具体账号。",
+    "The specific database this query is executing against.":"该查询正在针对的具体数据库。",
+    "The specific physical file (.mdf or .ndf) that is corrupted.":"损坏的具体物理文件（.mdf 或 .ndf）。",
+    "The table that desperately needs an index.":"急需索引的表。",
+    "The total formatted size of the physical drive.":"物理驱动器的总格式化容量。",
+    "Total Megabytes of physical memory dedicated to this specific database right now. If a database is hogging RAM unexpectedly, check for bad queries doing massive table scans.":"当前分配给该数据库的物理内存 MB 总数。若数据库意外占用大量内存，请检查是否有执行大表扫描的糟糕查询。",
+    "Total number of raw ad-hoc queries currently cached in memory.":"当前缓存的原始即席查询总数。",
+    "Total number of records currently sitting in the table. Unused tables with millions of rows are wasting the most space.":"表中当前记录总数。未使用但有数百万行的表最浪费空间。",
+    "Total RAM consumed by these plans.":"这些计划消耗的总内存。",
+    "Unallocated, ready-to-use space in TempDB.":"TempDB 中未分配、可立即使用的空间。",
+    "Users with the <strong>db_owner</strong> role. They can drop tables, delete data, and bypass all permissions inside this specific database. Ensure only authorized users are on this list!":"拥有 <strong>db_owner</strong> 角色的用户。他们可以删除表、删除数据，并绕过该数据库内所有权限。请确保只有授权用户在此列表中！",
+    "VLFs currently containing active transactions that have not yet been backed up.":"当前包含尚未备份的活动事务的 VLF。",
+    "When the restore successfully finished processing.":"还原成功完成的时间。",
+    "When the SQL Server engine threw this specific error internally.":"SQL Server 引擎内部抛出该错误的时间。"
+  };
   const ZH_RE = [
     [/Server '([^']+)' already exists!/g, (m, n) => '服务器“' + n + '”已存在！'],
     [/Server '([^']+)' added successfully!/g, (m, n) => '服务器“' + n + '”添加成功！'],
@@ -3438,6 +3531,28 @@ html[data-theme="dark"] [style*="background:#ccfbf1"]{background:var(--accent-so
     }
     return raw;
   }
+  function zhHtml(value){
+    if (lang !== 'zh' || value === null || value === undefined) return value;
+    const raw = String(value);
+    if (TOOLTIP_ZH[raw] !== undefined) return TOOLTIP_ZH[raw];
+    const box = document.createElement('div');
+    box.innerHTML = raw;
+    function walkText(node){
+      if (!node) return;
+      if (node.nodeType === 3) {
+        const raw = String(node.nodeValue || '');
+        const key = raw.trim();
+        if (key) {
+          const tr = zhText(key);
+          if (tr !== key && raw.indexOf(key) >= 0) node.nodeValue = raw.replace(key, tr);
+        }
+        return;
+      }
+      Array.prototype.forEach.call(node.childNodes, walkText);
+    }
+    walkText(box);
+    return box.innerHTML;
+  }
   function isCodeNode(node){
     const p = node.parentElement;
     return p && /^(SCRIPT|STYLE)$/.test(p.tagName);
@@ -3458,11 +3573,11 @@ html[data-theme="dark"] [style*="background:#ccfbf1"]{background:var(--accent-so
     if (/^(SCRIPT|STYLE)$/.test(node.tagName)) return;
     if (!ORIGINAL_ATTRS.has(node)) ORIGINAL_ATTRS.set(node, {});
     const stored = ORIGINAL_ATTRS.get(node);
-    ['title','placeholder','aria-label','alt'].forEach(function(attr){
+    ['title','placeholder','aria-label','alt','data-tooltip'].forEach(function(attr){
       const v = node.getAttribute(attr);
       if (v === null) return;
       if (!(attr in stored)) stored[attr] = v;
-      const tr = zhText(v);
+      const tr = attr === 'data-tooltip' ? zhHtml(stored[attr]) : zhText(stored[attr]);
       if (tr !== v) node.setAttribute(attr, tr);
     });
     Array.prototype.forEach.call(node.childNodes, walkTranslate);
