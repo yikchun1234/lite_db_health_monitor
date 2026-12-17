@@ -378,6 +378,16 @@
 </div>
 <div id="toastContainer"></div>
 
+<script>
+// Global HTML escaper. Must exist on both login and dashboard pages.
+window.esc = function(value) {
+  if (value === null || value === undefined) return '';
+  return String(value).replace(/[&<>"']/g, function(ch) {
+    return {'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[ch];
+  });
+};
+</script>
+
 {% if not logged_in %}
 <!-- ================= LOGIN SCREEN ================= -->
 <div class="login-wrapper">
@@ -440,14 +450,6 @@
 </div>
 
 <script>
-// Escape values before inserting them into innerHTML. Keeps API data plain text.
-window.esc = function(value) {
-  if (value === null || value === undefined) return '';
-  return String(value).replace(/[&<>"']/g, function(ch) {
-    return {'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[ch];
-  });
-};
-
 function showToast(message, type = 'success') {
     const container = document.getElementById('toastContainer');
     const toast = document.createElement('div');
