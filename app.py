@@ -27,7 +27,7 @@ app = Flask(__name__)
 app.secret_key = os.getenv("FLASK_SECRET_KEY", os.urandom(24))
 
 # ---------------- SECURITY SETTINGS ----------------
-SESSION_IDLE_MINUTES = 5
+SESSION_IDLE_MINUTES = 30
 app.config['PERMANENT_SESSION_LIFETIME'] = datetime.timedelta(minutes=SESSION_IDLE_MINUTES)
 BIND_HOST = os.getenv('BIND_HOST', '127.0.0.1')   # LAN requires explicit opt-in
 BIND_PORT = int(os.getenv('BIND_PORT', '5000'))
@@ -450,9 +450,10 @@ def perform_index_scan(server, engine, force=False):
                     for t in targets:
                         try:
                             scan_query = text("""
-                            SELECT ROUND(avg_fragmentation_in_percent, 2) AS Fragmentation, page_count AS PageCount
+                            SELECT ROUND(SUM(avg_fragmentation_in_percent * page_count) * 1.0 / NULLIF(SUM(page_count), 0), 2) AS Fragmentation,
+                                   SUM(page_count) AS PageCount
                             FROM sys.dm_db_index_physical_stats(DB_ID(:db_name), :object_id, :index_id, NULL, 'LIMITED')
-                            WHERE avg_fragmentation_in_percent > 10.0;
+                            HAVING ROUND(SUM(avg_fragmentation_in_percent * page_count) * 1.0 / NULLIF(SUM(page_count), 0), 2) > 10.0;
                             """)
                             res = conn.execute(scan_query, {
                                 'db_name': db_name,
@@ -1155,12 +1156,13 @@ def get_indexes():
         )
         SELECT OBJECT_NAME(li.object_id, DB_ID(:db_name)) AS TableName,
                li.IndexName,
-               ROUND(ips.avg_fragmentation_in_percent, 2) AS Fragmentation,
-               ips.page_count AS PageCount
+               ROUND(SUM(ips.avg_fragmentation_in_percent * ips.page_count) * 1.0 / NULLIF(SUM(ips.page_count), 0), 2) AS Fragmentation,
+               SUM(ips.page_count) AS PageCount
         FROM LargeIndexes li
         CROSS APPLY sys.dm_db_index_physical_stats(DB_ID(:db_name), li.object_id, li.index_id, NULL, 'LIMITED') ips
-        WHERE ips.avg_fragmentation_in_percent > 10.0
-        ORDER BY ips.avg_fragmentation_in_percent DESC;
+        GROUP BY li.object_id, li.index_id, li.IndexName
+        HAVING ROUND(SUM(ips.avg_fragmentation_in_percent * ips.page_count) * 1.0 / NULLIF(SUM(ips.page_count), 0), 2) > 10.0
+        ORDER BY Fragmentation DESC;
         """)
         params = {'db_name': db_name}
         if table_name and table_name != 'all':

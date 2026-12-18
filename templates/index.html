@@ -466,7 +466,7 @@ window.esc = function(value) {
             <li>Use the specialized tools at the bottom to actively scan for <strong>Index Fragmentation (now utilizing Background Caching!)</strong> or validate <strong>Post-Restore Security</strong>.</li>
         </ul>
         <p style="color: #94a3b8; font-size: 12px; margin-top: 20px; text-align: center; padding-top: 15px; border-top: 1px solid #f0f2f5;">
-            <em>For your security, the system will automatically lock and log you out after 5 minutes of inactivity.</em>
+            <em>For your security, the system will automatically lock and log you out after 30 minutes of inactivity.</em>
         </p>
     </div>
 </div>
@@ -1387,7 +1387,7 @@ function performLogout(isAuto = false) {if(isAuto) { showToast("Session expired 
 
 // INACTIVITY TIMER
 let inactivityTimer;
-const INACTIVITY_LIMIT_MS = 5 * 60 * 1000;
+const INACTIVITY_LIMIT_MS = 30 * 60 * 1000;
 function resetInactivityTimer() {
     clearTimeout(inactivityTimer);
     inactivityTimer = setTimeout(() => performLogout(true), INACTIVITY_LIMIT_MS);
