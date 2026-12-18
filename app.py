@@ -123,6 +123,9 @@ def security_headers(response):
     response.headers['X-Content-Type-Options'] = 'nosniff'
     response.headers['X-Frame-Options'] = 'DENY'
     response.headers['Referrer-Policy'] = 'no-referrer'
+    # SPA single page: never serve a stale cached HTML/JS after a code update
+    if request.path == '/':
+        response.headers['Cache-Control'] = 'no-store'
     return response
 
 # ==========================================

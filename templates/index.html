@@ -2621,6 +2621,10 @@ function fetchMetrics() {
             if (window.loadingInterval) clearInterval(window.loadingInterval);
             btn.innerHTML = "Refresh Dashboard";
             btn.disabled = false;
+            // Restore interactivity: without this the whole dashboard stays
+            // visible but un-clickable (pointer-events:none) after a failed scan.
+            dashboard.style.opacity = '1';
+            dashboard.style.pointerEvents = 'auto';
             document.getElementById('connectionErrorContainer').style.display = 'block';
             document.getElementById('connectionErrorText').textContent = "Fatal backend network error: Could not reach the Python server.";
             setToolsEnabled(false);
