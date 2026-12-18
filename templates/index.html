@@ -341,10 +341,12 @@
 <body>
 <script>
 // Attach CSRF token to every same-origin mutating request without touching existing call sites.
+// If a stale token is rejected (403), fetch the current session token once and retry the request.
 (function(){
   const meta = document.querySelector('meta[name="csrf-token"]');
-  const token = meta ? meta.content : '';
+  let token = meta ? meta.content : '';
   const originalFetch = window.fetch;
+  const syncMeta = () => { if (meta) meta.content = token; };
   window.fetch = function(input, init) {
     init = init || {};
     const method = String(init.method || (input && input.method) || 'GET').toUpperCase();
@@ -352,7 +354,27 @@
       init.headers = new Headers(init.headers || {});
       init.headers.set('X-CSRF-Token', token);
     }
-    return originalFetch(input, init);
+    if (method === 'GET' || method === 'HEAD') return originalFetch(input, init);
+    return originalFetch(input, init).then(res => {
+      if (res.status !== 403) return res;
+      // Token may be stale after app restart or session rotation: refresh once, then replay.
+      return originalFetch('/api/csrf-token').then(r => {
+        if (r.status === 401) {
+          // Session expired: the page looks logged in but every POST will fail. Re-authenticate.
+          window.location.reload();
+          return res;
+        }
+        if (!r.ok) return res;
+        return r.json().then(d => {
+          if (!d.token || d.token === token) return res;
+          token = d.token;
+          syncMeta();
+          init.headers = new Headers(init.headers || {});
+          init.headers.set('X-CSRF-Token', token);
+          return originalFetch(input, init);
+        });
+      }).catch(() => res);
+    });
   };
 })();
 (function(){

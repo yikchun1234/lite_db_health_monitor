@@ -564,6 +564,14 @@ def logout():
     session.clear()
     return jsonify({'success': True})
 
+@app.route('/api/csrf-token')
+def get_csrf_token():
+    if not session.get('logged_in'):
+        return jsonify({'error': 'Not logged in'}), 401
+    if '_csrf_token' not in session:
+        session['_csrf_token'] = secrets.token_urlsafe(32)
+    return jsonify({'token': session['_csrf_token']})
+
 @app.route('/api/databases', methods=['GET'])
 @login_required
 def get_databases():
