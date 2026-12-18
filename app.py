@@ -408,11 +408,21 @@ def perform_table_scan(server, engine, force=False):
         print(f"     [!] Error processing tables for {server.alias}: {str(e)}")
         db.session.rollback()
 
+# DBs that are never scanned for fragmentation. Any pre-existing IndexCache rows
+# for these are purged on every scan, otherwise fossil values (written before this
+# exclusion existed) would be served by the cache-first /api/indexes forever.
+EXCLUDED_INDEX_DBS = ('ReportServer', 'ReportServerTempDB', 'SSISDB')
+
 def perform_index_scan(server, engine, force=False):
     try:
         with engine.connect() as conn:
             conn.execute(text("SET DEADLOCK_PRIORITY LOW"))
             conn.execute(text("SET LOCK_TIMEOUT 2000"))
+            IndexCache.query.filter(
+                IndexCache.server_alias == server.alias,
+                IndexCache.db_name.in_(EXCLUDED_INDEX_DBS)
+            ).delete(synchronize_session=False)
+            db.session.commit()
             dbs = conn.execute(text("SELECT name, QUOTENAME(name) AS qname FROM sys.databases WHERE database_id > 4 AND state_desc = 'ONLINE' AND name NOT IN ('ReportServer', 'ReportServerTempDB', 'SSISDB')")).mappings().all()
 
             for db_row in dbs:
