@@ -1266,4 +1266,6 @@ if __name__ == '__main__':
     # Use Waitress for production instead
     from waitress import serve
     print(f"Starting production server on http://{BIND_HOST}:{BIND_PORT}")
-    serve(app, host=BIND_HOST, port=BIND_PORT)
+    # threads: a single index refresh scan can run ~10 min; default 4 threads
+    # starves /api/metrics and every other UI request during that window.
+    serve(app, host=BIND_HOST, port=BIND_PORT, threads=16, channel_timeout=600)

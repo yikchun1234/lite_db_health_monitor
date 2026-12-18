@@ -316,14 +316,14 @@
         .load-more-footer { display: flex; justify-content: space-between; align-items: center; background: #f8fafc; padding: 15px; border-top: 1px solid var(--border); border-radius: 0 0 8px 8px; }
 
         /* --- QUICK NAV FAB --- */
-        .fab-container { position: fixed; bottom: 35px; right: 35px; z-index: 1500; display: flex; flex-direction: column; align-items: flex-end; }
-        .fab-menu { background: rgba(255, 255, 255, 0.95); backdrop-filter: blur(12px); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 10px 25px rgba(0,0,0,0.15); padding: 10px 0; margin-bottom: 15px; display: flex; flex-direction: column; max-height: 60vh; overflow-y: auto; opacity: 0; visibility: hidden; transform: translateY(20px) scale(0.95); transition: all 0.3s var(--bezier-smooth); transform-origin: bottom right; min-width: 250px; }
+        .fab-container { position: fixed; bottom: 35px; right: 35px; z-index: 1500; display: flex; flex-direction: column; align-items: flex-end; pointer-events: none; }
+        .fab-menu { background: rgba(255, 255, 255, 0.95); backdrop-filter: blur(12px); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 10px 25px rgba(0,0,0,0.15); padding: 10px 0; margin-bottom: 15px; display: flex; flex-direction: column; max-height: 60vh; overflow-y: auto; opacity: 0; visibility: hidden; pointer-events: none; transform: translateY(20px) scale(0.95); transition: all 0.3s var(--bezier-smooth); transform-origin: bottom right; min-width: 250px; }
         .fab-menu::-webkit-scrollbar { width: 6px; }
         .fab-menu::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
-        .fab-menu.open { opacity: 1; visibility: visible; transform: translateY(0) scale(1); }
+        .fab-menu.open { opacity: 1; visibility: visible; pointer-events: auto; transform: translateY(0) scale(1); }
         .fab-menu-item { padding: 10px 20px; font-size: 13px; font-weight: 600; color: #475569; cursor: pointer; transition: all 0.2s; white-space: nowrap; text-align: left; border-left: 3px solid transparent; }
         .fab-menu-item:hover { background: #f1f5f9; color: var(--primary); border-left-color: var(--primary); }
-        .fab-button { width: 56px; height: 56px; min-width: 56px; border-radius: 50%; font-size: 24px; padding: 0; background-color: #f0f9ff; color: #0ea5e9; border: 2px solid #bae6fd; box-shadow: 0 6px 15px rgba(14, 165, 233, 0.2); display: flex; align-items: center; justify-content: center; transition: all 0.3s var(--bezier-smooth); cursor: pointer; }
+        .fab-button { width: 56px; height: 56px; min-width: 56px; border-radius: 50%; font-size: 24px; padding: 0; background-color: #f0f9ff; color: #0ea5e9; border: 2px solid #bae6fd; box-shadow: 0 6px 15px rgba(14, 165, 233, 0.2); display: flex; align-items: center; justify-content: center; transition: all 0.3s var(--bezier-smooth); cursor: pointer; pointer-events: auto; }
         .fab-button:hover { background-color: #e0f2fe; transform: scale(1.1) rotate(15deg); box-shadow: 0 8px 20px rgba(14, 165, 233, 0.4); }
 
         /* --- RESPONSIVE HEADER FIX --- */
@@ -2205,7 +2205,9 @@ function fetchMetrics() {
         dashboard.style.display = 'block';
     }
     dashboard.style.opacity = '0.3';
-    dashboard.style.pointerEvents = 'none';
+    // NOTE: never disable pointer-events on the whole dashboard here: if /api/metrics
+    // is slow (right after a long scan), every button stays unclickable indefinitely.
+    dashboard.style.pointerEvents = 'auto';
     dashboard.style.transition = 'opacity 0.3s ease';
 
     document.getElementById('serverVersion').innerText = 'Loading...';
