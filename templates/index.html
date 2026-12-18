@@ -2127,6 +2127,7 @@ async function executeGlobalSync() {
         }
 
         showToast(`Starting global sync on ${activeServers.length} server(s)...`, "info");
+        const syncFailures = [];
 
         for(let i=0; i < activeServers.length; i++) {
             const s = activeServers[i];
@@ -2134,7 +2135,7 @@ async function executeGlobalSync() {
 
             // --- ADDED: is_global, current, and total to the JSON body ---
             if (doGhost) {
-                await fetch('/api/tables/refresh_cache', {
+                const rg = await fetch('/api/tables/refresh_cache', {
                     method: 'POST',
                     headers: {'Content-Type': 'application/json'},
                     body: JSON.stringify({
@@ -2144,9 +2145,10 @@ async function executeGlobalSync() {
                         total: activeServers.length
                     })
                 });
+                if (!rg.ok) syncFailures.push(`${s.alias} (ghost)`);
             }
             if (doIndex) {
-                await fetch('/api/indexes/refresh_cache', {
+                const ri = await fetch('/api/indexes/refresh_cache', {
                     method: 'POST',
                     headers: {'Content-Type': 'application/json'},
                     body: JSON.stringify({
@@ -2156,10 +2158,15 @@ async function executeGlobalSync() {
                         total: activeServers.length
                     })
                 });
+                if (!ri.ok) syncFailures.push(`${s.alias} (index)`);
             }
         }
 
-        showToast(`✅ Successfully synced ${activeServers.length} server(s)!`, "success");
+        if (syncFailures.length) {
+            showToast(`⚠️ Synced with ${syncFailures.length} failure(s): ${syncFailures.join(', ')}`, "error");
+        } else {
+            showToast(`✅ Successfully synced ${activeServers.length} server(s)!`, "success");
+        }
 
         if(document.getElementById('serverSelect').value) {
             fetchMetrics();

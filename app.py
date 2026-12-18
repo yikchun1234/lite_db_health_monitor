@@ -312,7 +312,7 @@ def perform_table_scan(server, engine, force=False):
             time_since_scan = datetime.datetime.now(datetime.UTC) - latest_cache.last_scanned.replace(tzinfo=datetime.UTC)
             if time_since_scan.total_seconds() < (167 * 3600): 
                 print(f"     [⏭️] Skipping Ghost Table Scan for: {server.alias} (Cache is under 7 days old)")
-                return
+                return True
 
     try:
         with engine.connect() as conn:
@@ -321,7 +321,7 @@ def perform_table_scan(server, engine, force=False):
             safe_dbs = [(row['name'], row['qname']) for row in conn.execute(safe_dbs_query).mappings()]
 
             if not safe_dbs:
-                return
+                return True
 
             union_queries = []
             params = {'cutoff': dead_cutoff()}
@@ -347,7 +347,7 @@ def perform_table_scan(server, engine, force=False):
                 """)
 
             if not union_queries:
-                return
+                return True
 
             final_query = " UNION ALL ".join(union_queries)
 
@@ -403,10 +403,12 @@ def perform_table_scan(server, engine, force=False):
                 db.session.add(new_stat)
 
             db.session.commit()
+            return True
             
     except Exception as e:
         print(f"     [!] Error processing tables for {server.alias}: {str(e)}")
         db.session.rollback()
+        return False
 
 # DBs that are never scanned for fragmentation. Any pre-existing IndexCache rows
 # for these are purged on every scan, otherwise fossil values (written before this
@@ -502,8 +504,11 @@ def perform_index_scan(server, engine, force=False):
                 except Exception as e:
                     print(f"  [!] Error scanning {db_name}: {str(e)}")
                     db.session.rollback()
+
+            return True
     except Exception as e:
         print(f"  [!] Error connecting to {server.alias}: {str(e)}")
+        return False
 
 def master_background_scan():
     print(f"\n[{datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] 🚀 STARTING MASTER BACKGROUND SCANS (TABLES -> INDEXES)...")
@@ -1044,7 +1049,10 @@ def refresh_table_cache():
     else:
         print(f"\n[{now}] [Targeted Scan] 👻 Syncing Ghost Tables for: {server_alias}...")
 
-    perform_table_scan(server, engine, force=True)
+    ok = perform_table_scan(server, engine, force=True)
+    if not ok:
+        audit('table_scan', alias=server_alias, success=False, detail='scan failed: server unreachable or query error')
+        return jsonify({'error': 'Ghost Table scan FAILED: could not query the server. Check connectivity, then retry.'}), 502
     audit('table_scan', alias=server_alias, success=True)
     print(f"[{datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] ✅ Completed Ghost Table Scan for {server_alias}.")
     return jsonify({"success": True})
@@ -1087,7 +1095,10 @@ def refresh_index_cache():
     else:
         print(f"\n[{now}] [Targeted Scan] ⚡ Syncing Indexes for: {server_alias}...")
 
-    perform_index_scan(server, engine, force=True)
+    ok = perform_index_scan(server, engine, force=True)
+    if not ok:
+        audit('index_scan', alias=server_alias, success=False, detail='scan failed: server unreachable or query error')
+        return jsonify({'error': 'Index scan FAILED: could not query the server. Check connectivity, then retry.'}), 502
     audit('index_scan', alias=server_alias, success=True)
     print(f"[{datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] ✅ Completed Index Scan for {server_alias}.")
     return jsonify({"success": True})
