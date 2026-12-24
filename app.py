@@ -302,6 +302,20 @@ def store_mysql_index_cache(alias, rows):
                                   index_name='[No_Fragmentation]', fragmentation=0.0, page_count=0, last_scanned=now))
     db.session.commit()
 
+def store_index_cache_db(alias, db_name, rows):
+    """Write-back for a live /api/indexes scan of one database so the next load is a cache hit."""
+    IndexCache.query.filter_by(server_alias=alias, db_name=db_name).delete(synchronize_session=False)
+    now = datetime.datetime.now(datetime.UTC)
+    if rows:
+        for r in rows:
+            db.session.add(IndexCache(server_alias=alias, db_name=db_name, table_name=r['table'],
+                                      index_name=r['index'], fragmentation=r['fragmentation'],
+                                      page_count=r['pages'], last_scanned=now))
+    else:
+        db.session.add(IndexCache(server_alias=alias, db_name=db_name, table_name='[System_Clean]',
+                                  index_name='[No_Fragmentation]', fragmentation=0.0, page_count=0, last_scanned=now))
+    db.session.commit()
+
 # ==========================================
 # ⏱️ BACKGROUND SCANNER LOGIC
 # ==========================================
@@ -1145,18 +1159,27 @@ def get_indexes():
     engine = get_target_engine(server_name, db_name if platform == 'postgresql' else None)
     if not engine: return jsonify({"error": "Server not found"}), 404
 
-    query = IndexCache.query.filter_by(server_alias=server_name, db_name=db_name)
-    if table_name and table_name != 'all': query = query.filter_by(table_name=table_name)
-    cached_results = query.all()
+    table_specific = bool(table_name and table_name != 'all')
+    base_q = IndexCache.query.filter_by(server_alias=server_name, db_name=db_name)
+    cached_results = base_q.filter_by(table_name=table_name).all() if table_specific else base_q.all()
     if cached_results:
         indexes = [{"table": r.table_name, "index": r.index_name, "fragmentation": r.fragmentation, "pages": r.page_count} for r in cached_results if r.table_name != "[System_Clean]"]
         return jsonify({"indexes": indexes, "cached": True})
+
+    if table_specific and base_q.first():
+        # The whole DB was already scanned; this table simply has no
+        # fragmented (>10%) large indexes. Treat as a cache hit instead of
+        # live-scanning the same DB again on every table switch.
+        return jsonify({"indexes": [], "cached": True})
 
     if adapter and platform != 'sqlserver':
         rows = adapter.get_indexes(engine, db_name, table_name)
         if rows is None:
             return jsonify({'error': 'Invalid database or table'}), 400
         indexes = [{"table": r['table'], "index": r['index'], "fragmentation": r['fragmentation'], "pages": r['pages']} for r in rows]
+        if not table_specific:
+            try: store_index_cache_db(server_name, db_name, indexes)
+            except Exception: db.session.rollback()
         audit('indexes_scan', alias=server_name, db=db_name, success=True, detail='platform=' + platform)
         return jsonify({"indexes": indexes, "cached": False})
 
@@ -1195,6 +1218,9 @@ def get_indexes():
             indexes = []
             for row in conn.execute(index_query, params).mappings():
                 indexes.append({"table": row['TableName'], "index": row['IndexName'], "fragmentation": row['Fragmentation'], "pages": row['PageCount']})
+        if not table_specific:
+            try: store_index_cache_db(server_name, db_name, indexes)
+            except Exception: db.session.rollback()
         audit('indexes_scan', alias=server_name, db=db_name, success=True)
         return jsonify({"indexes": indexes, "cached": False})
     except Exception as e:
