@@ -595,7 +595,7 @@ def get_csrf_token():
 @login_required
 def get_databases():
     servers = ServerConfig.query.all()
-    return jsonify([{"alias": s.alias, "is_disabled": s.is_disabled} for s in servers])
+    return jsonify([{"alias": s.alias, "is_disabled": s.is_disabled, "type": (s.type or 'sqlserver')} for s in servers])
 
 @app.route('/api/servers/add', methods=['POST'])
 @login_required

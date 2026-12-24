@@ -1424,6 +1424,9 @@ document.addEventListener('DOMContentLoaded', () => {
 // ==========================================
 // SERVER MANAGEMENT LOGIC
 // ==========================================
+const PLATFORM_ORDER = ['sqlserver', 'mysql', 'mariadb', 'postgresql', 'oracle'];
+const PLATFORM_LABELS = { sqlserver: 'Microsoft SQL Server', mysql: 'MySQL', mariadb: 'MariaDB', postgresql: 'PostgreSQL', oracle: 'Oracle' };
+
 function loadServerDropdown(autoSelectAlias = null) {
     fetch('/api/databases')
         .then(response => response.json())
@@ -1432,20 +1435,41 @@ function loadServerDropdown(autoSelectAlias = null) {
             const select = document.getElementById('serverSelect');
             select.innerHTML = '<option value="" style="color: #334155;">-- Select a Server --</option>';
 
-            servers.forEach(server => {
+            const mkOption = server => {
                 const option = document.createElement('option');
                 option.value = server.alias;
                 option.textContent = server.is_disabled ? `${server.alias} (Disabled)` : server.alias;
-
                 option.dataset.disabled = server.is_disabled;
                 if(server.is_disabled) {
                     option.style.color = '#94a3b8';
                 } else {
                     option.style.color = '#334155';
                 }
+                return option;
+            };
 
-                select.appendChild(option);
+            // Group by platform; empty platforms simply don't exist here.
+            const byType = {};
+            servers.forEach(server => {
+                const t = String(server.type || 'sqlserver').toLowerCase();
+                (byType[t] = byType[t] || []).push(server);
             });
+            const types = Object.keys(byType).sort((a, b) => {
+                const ia = PLATFORM_ORDER.indexOf(a), ib = PLATFORM_ORDER.indexOf(b);
+                return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
+            });
+
+            if (types.length <= 1) {
+                // Only one platform in the whole list -> plain flat list, no group titles.
+                (byType[types[0]] || []).forEach(server => select.appendChild(mkOption(server)));
+            } else {
+                types.forEach(t => {
+                    const group = document.createElement('optgroup');
+                    group.label = PLATFORM_LABELS[t] || t;
+                    byType[t].forEach(server => group.appendChild(mkOption(server)));
+                    select.appendChild(group);
+                });
+            }
             if(autoSelectAlias) {
                 select.value = autoSelectAlias;
                 handleServerSelection();
@@ -3255,6 +3279,20 @@ html[data-theme="dark"] [style*="background:#ccfbf1"]{background:var(--accent-so
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
 }
 </style>
+<style>
+/* Theme switch: circular reveal spreading from the toggle button. */
+@media (prefers-reduced-motion: no-preference){
+  ::view-transition-old(root){ animation:none; }
+  ::view-transition-new(root){
+    animation:themeCircleReveal .55s cubic-bezier(.25,.1,.25,1) both;
+    clip-path:circle(var(--vt-r,150vmax) at var(--vt-x,50%) var(--vt-y,50%));
+  }
+  @keyframes themeCircleReveal{
+    from{ clip-path:circle(0 at var(--vt-x,50%) var(--vt-y,50%)); }
+    to  { clip-path:circle(var(--vt-r,150vmax) at var(--vt-x,50%) var(--vt-y,50%)); }
+  }
+}
+</style>
 <script>
 (function(){
   try{
@@ -3270,11 +3308,26 @@ html[data-theme="dark"] [style*="background:#ccfbf1"]{background:var(--accent-so
       btn.innerHTML='<span class="theme-icon">'+(dark?'☀':'☾')+'</span><span class="theme-label">'+label+'</span>';
     }
     paint();
-    btn.addEventListener('click',function(){
-      var next=document.documentElement.getAttribute('data-theme')==='dark'?'light':'dark';
+    function applyTheme(next){
       document.documentElement.setAttribute('data-theme',next);
       try{localStorage.setItem('dbm-theme',next);}catch(e){}
       paint();
+    }
+    btn.addEventListener('click',function(){
+      var next=document.documentElement.getAttribute('data-theme')==='dark'?'light':'dark';
+      // Circular reveal: new theme spreads from the button like a ripple.
+      var reduce=false;
+      try{ reduce=window.matchMedia('(prefers-reduced-motion: reduce)').matches; }catch(e){}
+      if(!document.startViewTransition||reduce){ applyTheme(next); return; }
+      var r=btn.getBoundingClientRect();
+      var x=r.left+r.width/2, y=r.top+r.height/2;
+      var rad=Math.max(
+        Math.hypot(x,y), Math.hypot(window.innerWidth-x,y),
+        Math.hypot(x,window.innerHeight-y), Math.hypot(window.innerWidth-x,window.innerHeight-y)
+      );
+      var st=document.documentElement.style;
+      st.setProperty('--vt-x',x+'px'); st.setProperty('--vt-y',y+'px'); st.setProperty('--vt-r',Math.ceil(rad)+'px');
+      document.startViewTransition(function(){ applyTheme(next); });
     });
     document.body.appendChild(btn);
   }catch(e){}
