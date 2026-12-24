@@ -434,9 +434,14 @@ def perform_index_scan(server, engine, force=False):
         with engine.connect() as conn:
             conn.execute(text("SET DEADLOCK_PRIORITY LOW"))
             conn.execute(text("SET LOCK_TIMEOUT 2000"))
+            # Purge system-DB cache rows only when they're stale fossils (>167h);
+            # fresh rows here are live-scan write-backs and must survive the scan
+            # (unconditional purge here re-forced live scans after every scan pass).
+            stale_cutoff = datetime.datetime.now(datetime.UTC).replace(tzinfo=None) - datetime.timedelta(hours=167)
             IndexCache.query.filter(
                 IndexCache.server_alias == server.alias,
-                IndexCache.db_name.in_(EXCLUDED_INDEX_DBS)
+                IndexCache.db_name.in_(EXCLUDED_INDEX_DBS),
+                IndexCache.last_scanned < stale_cutoff
             ).delete(synchronize_session=False)
             db.session.commit()
             dbs = conn.execute(text("SELECT name, QUOTENAME(name) AS qname FROM sys.databases WHERE database_id > 4 AND state_desc = 'ONLINE' AND name NOT IN ('ReportServer', 'ReportServerTempDB', 'SSISDB')")).mappings().all()
