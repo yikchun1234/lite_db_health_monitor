@@ -2378,7 +2378,9 @@ function fetchMetrics() {
 
             const pcContainer = document.getElementById('planCacheContainer');
             const pcTbody = document.getElementById('planCacheBody');
-            if (data.plan_cache) {
+            // plan_cache is an OBJECT ({total_plans,...}) or null; empty arrays from
+            // non-mssql adapters used to be truthy here and crash the whole render.
+            if (data.plan_cache && typeof data.plan_cache === 'object' && !Array.isArray(data.plan_cache) && data.plan_cache.total_plans != null) {
                 pcContainer.style.display = 'block';
                 let pc = data.plan_cache;
                 let singleUseBadge = pc.single_use_plans > 10000 ? `<span class="badge badge-warning">${pc.single_use_plans.toLocaleString()}</span>` : `<span class="badge badge-success">${pc.single_use_plans.toLocaleString()}</span>`;
@@ -2634,7 +2636,11 @@ function fetchMetrics() {
             dashboard.style.opacity = '1';
             dashboard.style.pointerEvents = 'auto';
             document.getElementById('connectionErrorContainer').style.display = 'block';
-            document.getElementById('connectionErrorText').textContent = "Fatal backend network error: Could not reach the Python server.";
+            // Don't lie: a JS render bug here used to masquerade as "network error".
+            const isNetwork = err instanceof TypeError && /fetch|network|json/i.test(err.message || '');
+            document.getElementById('connectionErrorText').textContent = isNetwork
+                ? "Fatal backend network error: Could not reach the Python server."
+                : ("Dashboard render error: " + (err && err.message ? err.message : err));
             setToolsEnabled(false);
         });
 }

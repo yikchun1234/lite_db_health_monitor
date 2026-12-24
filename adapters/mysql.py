@@ -199,7 +199,7 @@ def get_metrics(engine, server):
                 'server_level_alerts': alerts if alerts else ['System is entirely healthy (MySQL read-only checks)'],
                 'cpu_stats': {'sql_cpu': 0, 'idle_cpu': 0, 'available_cpu': 0},
                 'wait_stats': _wait_stats(conn),
-                'ram_usage': [], 'memory_clerks': [], 'plan_cache': [], 'io_latency': [],
+                'ram_usage': [], 'memory_clerks': [], 'plan_cache': None, 'io_latency': [],
                 'running_jobs': [], 'failed_jobs': [], 'ag_sync': [], 'vlfs': [],
                 'tempdb_health': {'user_mb': 0, 'internal_mb': 0, 'version_mb': 0, 'free_mb': 0, 'contention_tasks': 0},
                 'tempdb_files': [], 'suspect_pages': [], 'error_logs': [], 'brute_force': [],
