@@ -257,7 +257,7 @@ def scan_indexes(engine):
     sql = text("""
         SELECT t.TABLE_SCHEMA AS database_name, t.TABLE_NAME AS table_name,
                s.INDEX_NAME AS index_name,
-               ROUND(t.DATA_FREE / GREATEST(t.DATA_LENGTH + t.INDEX_LENGTH, 1) * 100, 2) AS fragmentation,
+               ROUND(t.DATA_FREE / GREATEST(t.DATA_FREE + t.DATA_LENGTH + t.INDEX_LENGTH, 1) * 100, 2) AS fragmentation,
                ROUND((t.DATA_LENGTH + t.INDEX_LENGTH) / 16384, 0) AS pages
         FROM information_schema.TABLES t
         JOIN information_schema.STATISTICS s
