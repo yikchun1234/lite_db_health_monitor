@@ -671,8 +671,8 @@ def test_server_connection():
         stored = get_server(alias)
         if stored:
             password = decrypt_password(stored.password)
-    if not password:
-        return jsonify({'error': 'Password is required to test a new server'}), 400
+    # Empty password stays empty: local/embedded DBs (e.g. MySQL root without
+    # password) are legitimate. Connection errors will surface from the driver.
 
     fake = SimpleNamespace(host=host, port=port, user=user, service_name=service)
     engine = None
